@@ -1,0 +1,68 @@
+decide:
+  fields:
+    entities:
+      selector:
+        entity:
+          multiple: true
+    context:
+      selector:
+        text:
+          multiline: true
+    questions:
+      required: true
+      example: '{"notify": "Is the air bad enough that someone should open a window?"}'
+      selector:
+        object:
+    model:
+      selector:
+        select:
+          translation_key: model
+          custom_value: true
+          options:
+            - clef-flash
+            - clef
+    label:
+      selector:
+        text:
+    on_error:
+      default: raise
+      selector:
+        select:
+          translation_key: on_error
+          options:
+            - raise
+            - return
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: decision_models
+extract:
+  fields:
+    text:
+      required: true
+      selector:
+        text:
+          multiline: true
+    fields:
+      required: true
+      example: '{"delivery_time": {"type": "datetime"}, "total": {"type": "number", "decimals": 2, "unit": "EUR"}}'
+      selector:
+        object:
+    reference_date:
+      selector:
+        text:
+    label:
+      selector:
+        text:
+    on_error:
+      default: raise
+      selector:
+        select:
+          translation_key: on_error
+          options:
+            - raise
+            - return
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: decision_models

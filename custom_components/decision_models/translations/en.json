@@ -1,0 +1,221 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Where do the decision models run?",
+        "description": "Pick the provider to add. You can add more than one and choose per action which to ask.",
+        "menu_options": {
+          "cloudflare": "Cloudflare Workers AI (Clef, Clairic)",
+          "system_one": "A System One compatible server (hosted, or local such as Ollama)"
+        }
+      },
+      "cloudflare": {
+        "title": "Cloudflare Workers AI",
+        "description": "Enter your Cloudflare account ID and an API token that has the Workers AI permission. One small test request is sent to check them.",
+        "data": {
+          "account_id": "Account ID",
+          "api_token": "API token"
+        },
+        "data_description": {
+          "account_id": "The 32-character ID shown on your Cloudflare dashboard, under Workers & Pages.",
+          "api_token": "A Cloudflare API token with the Workers AI permission. It is stored in Home Assistant and sent only to Cloudflare."
+        }
+      },
+      "system_one": {
+        "title": "System One compatible server",
+        "description": "Any server that answers decision questions at /v1/systemone: a hosted decision model, or one running on your own computer. One small test request is sent to check it; a local server may take a minute to load the model.",
+        "data": {
+          "base_url": "Server address",
+          "model": "Model",
+          "api_token": "API key"
+        },
+        "data_description": {
+          "base_url": "For example http://192.168.1.20:11434 for Ollama on a computer at home, or the provider's address. The path /v1/systemone is added for you.",
+          "model": "The model's name as the server knows it, for example clef-flash:9b.",
+          "api_token": "Leave empty when the server needs none, as a local one usually does. It is stored in Home Assistant and sent only to this server."
+        }
+      },
+      "reauth_confirm": {
+        "title": "The token no longer works",
+        "description": "The stored token for {name} was rejected. Enter a new one.",
+        "data": {
+          "api_token": "API token"
+        },
+        "data_description": {
+          "api_token": "A token or key that this provider accepts."
+        }
+      },
+      "reconfigure": {
+        "title": "Replace the token",
+        "description": "Enter a new API token for {name}.",
+        "data": {
+          "api_token": "API token"
+        },
+        "data_description": {
+          "api_token": "A Cloudflare API token with the Workers AI permission for this account."
+        }
+      },
+      "reconfigure_system_one": {
+        "title": "Change the server",
+        "description": "Change the address, the model or the key. One small test request is sent to check them.",
+        "data": {
+          "base_url": "Server address",
+          "model": "Model",
+          "api_token": "API key"
+        },
+        "data_description": {
+          "base_url": "For example http://192.168.1.20:11434 for Ollama on a computer at home, or the provider's address. The path /v1/systemone is added for you.",
+          "model": "The model's name as the server knows it, for example clef-flash:9b.",
+          "api_token": "Leave empty to keep the stored key."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "The provider did not accept the login.",
+      "cannot_connect": "The test request failed. Check the details, and that the model is available there.",
+      "invalid_url": "Enter an address that starts with http:// or https://."
+    },
+    "abort": {
+      "already_configured": "This account or server is already set up.",
+      "reauth_successful": "The new token works and has been saved.",
+      "reconfigure_successful": "The new details work and have been saved."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Decision Models",
+        "data": {
+          "allowed_entities": "Entities that may be sent",
+          "model": "Decision model",
+          "daily_limit": "Calls allowed per day",
+          "timeout": "Wait for an answer",
+          "uncertain_band": "Uncertain band"
+        },
+        "data_description": {
+          "allowed_entities": "Only these entities can be included in a decision. Their name, area, state, unit and the time since the last change are sent to the provider.",
+          "model": "Used when an action does not name a model itself.",
+          "daily_limit": "Further calls on the same day are not sent and count as failed.",
+          "uncertain_band": "A yes/no answer whose probability is this close to 0.5 is marked as uncertain.",
+          "timeout": "A call that takes longer than this many seconds counts as failed."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "calls_today": {
+        "name": "Calls today"
+      }
+    }
+  },
+  "exceptions": {
+    "not_set_up": {
+      "message": "Decision Models has no working provider set up."
+    },
+    "several_accounts": {
+      "message": "Several providers are set up: name one with config_entry_id."
+    },
+    "entity_not_allowed": {
+      "message": "Not on the list of entities that may be sent: {entities}. Add them in the integration's options."
+    },
+    "auth_failed": {
+      "message": "The provider rejected the login."
+    },
+    "cannot_connect": {
+      "message": "The test request failed: {error}"
+    },
+    "call_failed": {
+      "message": "The model call failed: {error}"
+    },
+    "daily_limit": {
+      "message": "The number of calls allowed per day has been reached."
+    },
+    "unknown_model": {
+      "message": "This provider has no model named {model}. It has: {models}."
+    },
+    "extract_not_supported": {
+      "message": "This provider has no extraction model. Extraction works with Cloudflare Workers AI."
+    }
+  },
+  "services": {
+    "decide": {
+      "name": "Decide",
+      "description": "Asks a decision model yes/no, choice or score questions about the given entities and returns the answers.",
+      "fields": {
+        "entities": {
+          "name": "Entities",
+          "description": "The entities the model should look at. Each must be allowed in the integration's options."
+        },
+        "context": {
+          "name": "Context",
+          "description": "Extra information for the model, as text or data."
+        },
+        "questions": {
+          "name": "Questions",
+          "description": "Questions by name. A sentence is a yes/no question. Otherwise give type (noul, choice or score), instructions and, for choice and score, criteria."
+        },
+        "model": {
+          "name": "Model",
+          "description": "Use this model instead of the one in the options. Other providers take the model's own name."
+        },
+        "label": {
+          "name": "Label",
+          "description": "A name for this decision, repeated in the answer and in the result event."
+        },
+        "config_entry_id": {
+          "name": "Provider",
+          "description": "Which provider to ask, when several are set up."
+        },
+        "on_error": {
+          "name": "On error",
+          "description": "What to do when the call fails or the daily limit is reached: raise an error (the default), or return ok: false so the automation can fall back to its own rule."
+        }
+      }
+    },
+    "extract": {
+      "name": "Extract",
+      "description": "Pulls typed values out of a text with the extraction model and returns them.",
+      "fields": {
+        "text": {
+          "name": "Text",
+          "description": "The text to read."
+        },
+        "fields": {
+          "name": "Fields",
+          "description": "The values to extract, by name. A word is the type (text, number, date, time, datetime, duration, list, estimate, forecast); otherwise give type and its settings."
+        },
+        "reference_date": {
+          "name": "Reference date",
+          "description": "The date that words such as \"tomorrow\" refer to."
+        },
+        "label": {
+          "name": "Label",
+          "description": "A name for this extraction, repeated in the answer and in the result event."
+        },
+        "config_entry_id": {
+          "name": "Provider",
+          "description": "Which provider to ask, when several are set up."
+        },
+        "on_error": {
+          "name": "On error",
+          "description": "What to do when the call fails or the daily limit is reached: raise an error (the default), or return ok: false so the automation can fall back to its own rule."
+        }
+      }
+    }
+  },
+  "selector": {
+    "model": {
+      "options": {
+        "clef-flash": "Clef Flash (faster, lower cost)",
+        "clef": "Clef (larger, more careful)"
+      }
+    },
+    "on_error": {
+      "options": {
+        "raise": "Raise an error (the automation stops)",
+        "return": "Return ok: false (the automation continues)"
+      }
+    }
+  }
+}
