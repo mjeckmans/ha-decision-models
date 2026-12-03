@@ -12,9 +12,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 
-def build_state(
-    hass: HomeAssistant, entity_ids: list[str], context: Any = None
-) -> dict[str, Any]:
+def build_state(hass: HomeAssistant, entity_ids: list[str], context: Any = None) -> dict[str, Any]:
     """Describe the given entities, the time and any extra context.
 
     Only what is listed here leaves Home Assistant: for each entity its name,

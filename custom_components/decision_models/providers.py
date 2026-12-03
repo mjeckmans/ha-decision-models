@@ -31,9 +31,7 @@ from .const import (
     VALIDATE_TIMEOUT_LOCAL,
 )
 
-CLOUDFLARE_URL = (
-    "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model_id}"
-)
+CLOUDFLARE_URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model_id}"
 # The name used in a request body, and the Workers AI model it runs on.
 CLOUDFLARE_DECISION_MODELS = {
     "clef-flash": "@cf/cloudflare/clef-flash",
@@ -123,9 +121,7 @@ class CloudflareProvider(Provider):
     models = tuple(CLOUDFLARE_DECISION_MODELS)
     supports_extract = True
 
-    def __init__(
-        self, session: aiohttp.ClientSession, account_id: str, api_token: str
-    ) -> None:
+    def __init__(self, session: aiohttp.ClientSession, account_id: str, api_token: str) -> None:
         super().__init__(session)
         self._account_id = account_id
         self._api_token = api_token
@@ -156,9 +152,7 @@ class CloudflareProvider(Provider):
             payload["reference_date"] = reference_date
         return await self._run(CLOUDFLARE_EXTRACTION_MODEL_ID, payload, timeout)
 
-    async def _run(
-        self, model_id: str, payload: dict[str, Any], timeout: float
-    ) -> dict[str, Any]:
+    async def _run(self, model_id: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
         url = CLOUDFLARE_URL.format(account_id=self._account_id, model_id=model_id)
         status, data = await self._post(url, payload, self._api_token, timeout)
         if isinstance(data, dict) and status < 400 and data.get("success") is False:
@@ -191,9 +185,7 @@ class SystemOneProvider(Provider):
 
     async def validate(self) -> None:
         """One tiny request; a local server may need to load the model first."""
-        await self.decide(
-            self.default_model, TEST_STATE, TEST_QUESTIONS, VALIDATE_TIMEOUT_LOCAL
-        )
+        await self.decide(self.default_model, TEST_STATE, TEST_QUESTIONS, VALIDATE_TIMEOUT_LOCAL)
 
     async def decide(
         self, model: str, state: Any, questions: dict[str, Any], timeout: float
@@ -216,9 +208,7 @@ def system_one_url(base_url: str) -> str:
     return normalize_base_url(base_url) + SYSTEM_ONE_PATH
 
 
-def provider_from_config(
-    session: aiohttp.ClientSession, data: Mapping[str, Any]
-) -> Provider:
+def provider_from_config(session: aiohttp.ClientSession, data: Mapping[str, Any]) -> Provider:
     """The provider an entry's stored data describes."""
     if data.get(CONF_PROVIDER, PROVIDER_CLOUDFLARE) == PROVIDER_SYSTEM_ONE:
         return SystemOneProvider(

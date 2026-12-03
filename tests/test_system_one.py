@@ -1,7 +1,6 @@
 """A System One compatible server as the provider (hosted, or local)."""
 
 import pytest
-
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -186,7 +185,11 @@ async def test_a_server_error_text_reaches_the_automation(hass, server, aioclien
     aioclient_mock.post(URL, status=404, json={"error": "model 'x' not found"})
     with pytest.raises(HomeAssistantError, match="model 'x' not found"):
         await hass.services.async_call(
-            DOMAIN, "decide", {"questions": {"on": "Is it on?"}}, blocking=True, return_response=True
+            DOMAIN,
+            "decide",
+            {"questions": {"on": "Is it on?"}},
+            blocking=True,
+            return_response=True,
         )
 
 
@@ -256,7 +259,13 @@ async def test_the_options_take_any_model_name(hass, server):
     result = await hass.config_entries.options.async_init(server.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {CONF_ALLOWED_ENTITIES: [], CONF_MODEL: "nimble", "daily_limit": 5, "timeout": 120, "uncertain_band": 0.1},
+        {
+            CONF_ALLOWED_ENTITIES: [],
+            CONF_MODEL: "nimble",
+            "daily_limit": 5,
+            "timeout": 120,
+            "uncertain_band": 0.1,
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_MODEL] == "nimble"

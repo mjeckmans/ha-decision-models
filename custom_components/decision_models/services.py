@@ -7,7 +7,6 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
-
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import (
     HomeAssistant,
@@ -138,13 +137,9 @@ def _entry(hass: HomeAssistant, call: ServiceCall) -> DecisionModelsConfigEntry:
         entries = [entry for entry in entries if entry.entry_id == entry_id]
     loaded = [entry for entry in entries if entry.state is ConfigEntryState.LOADED]
     if not loaded:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN, translation_key="not_set_up"
-        )
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_set_up")
     if len(loaded) > 1:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN, translation_key="several_accounts"
-        )
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="several_accounts")
     return loaded[0]
 
 
@@ -160,9 +155,7 @@ async def _async_decide(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
             translation_placeholders={"entities": ", ".join(refused)},
         )
     provider = entry.runtime_data.provider
-    model = (
-        call.data.get(CONF_MODEL) or options.get(CONF_MODEL) or provider.default_model
-    )
+    model = call.data.get(CONF_MODEL) or options.get(CONF_MODEL) or provider.default_model
     if provider.models is not None and model not in provider.models:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
@@ -207,9 +200,7 @@ async def _async_extract(hass: HomeAssistant, call: ServiceCall) -> ServiceRespo
         ),
     )
     answers = {
-        key: answer
-        for key, answer in result.get("answers", {}).items()
-        if isinstance(answer, dict)
+        key: answer for key, answer in result.get("answers", {}).items() if isinstance(answer, dict)
     }
     response: dict[str, Any] = {
         "ok": result["ok"],
@@ -278,9 +269,7 @@ def _finish(
     hass.bus.async_fire(EVENT_RESULT, {"action": action, **response}, context=call.context)
     if not response["ok"] and call.data[ATTR_ON_ERROR] == ON_ERROR_RAISE:
         if response["error"] == "daily_limit":
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="daily_limit"
-            )
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="daily_limit")
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="call_failed",

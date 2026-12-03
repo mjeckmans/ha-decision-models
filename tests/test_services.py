@@ -1,7 +1,6 @@
 """The decide and extract actions."""
 
 import pytest
-
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from pytest_homeassistant_custom_component.common import async_capture_events
 
@@ -158,7 +157,9 @@ async def test_entities_without_a_state_or_with_an_area_are_described(
     hass, entry, aioclient_mock, area_registry, entity_registry
 ):
     kitchen = area_registry.async_create("Kitchen")
-    registered = entity_registry.async_get_or_create("sensor", "test", "co2", suggested_object_id="co2")
+    registered = entity_registry.async_get_or_create(
+        "sensor", "test", "co2", suggested_object_id="co2"
+    )
     entity_registry.async_update_entity(registered.entity_id, area_id=kitchen.id)
     hass.states.async_set("sensor.co2", "900")
     hass.config_entries.async_update_entry(
@@ -223,7 +224,10 @@ async def test_extract_returns_plain_values(hass, entry, aioclient_mock):
     assert sent == {
         "model": "clairic",
         "state": "Your order arrives tomorrow between 18:00 and 19:00.",
-        "fields": {"slot": {"type": "datetime"}, "po": {"type": "text", "instructions": "PO number"}},
+        "fields": {
+            "slot": {"type": "datetime"},
+            "po": {"type": "text", "instructions": "PO number"},
+        },
         "reference_date": "2026-12-03",
     }
     assert response["ok"] is True

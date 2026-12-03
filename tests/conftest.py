@@ -1,7 +1,6 @@
 """Shared test setup."""
 
 import pytest
-
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.decision_models.const import (

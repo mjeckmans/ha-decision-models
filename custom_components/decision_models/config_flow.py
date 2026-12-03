@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -16,7 +15,6 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
 from yarl import URL
 
 from .const import (
@@ -93,9 +91,7 @@ class DecisionModelsConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="user", menu_options=[PROVIDER_CLOUDFLARE, PROVIDER_SYSTEM_ONE]
         )
@@ -143,26 +139,19 @@ class DecisionModelsConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id=PROVIDER_SYSTEM_ONE,
             data_schema=self.add_suggested_values_to_schema(
                 SYSTEM_ONE_SCHEMA,
-                {
-                    key: (user_input or {}).get(key)
-                    for key in (CONF_BASE_URL, CONF_MODEL)
-                },
+                {key: (user_input or {}).get(key) for key in (CONF_BASE_URL, CONF_MODEL)},
             ),
             errors=errors,
         )
 
-    async def async_step_reauth(
-        self, entry_data: Mapping[str, Any]
-    ) -> ConfigFlowResult:
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
         """The provider rejected the stored token: ask for a new one."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        return await self._async_new_token(
-            "reauth_confirm", self._get_reauth_entry(), user_input
-        )
+        return await self._async_new_token("reauth_confirm", self._get_reauth_entry(), user_input)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -196,10 +185,7 @@ class DecisionModelsConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reconfigure_system_one",
             data_schema=self.add_suggested_values_to_schema(
                 SYSTEM_ONE_SCHEMA,
-                {
-                    key: (user_input or entry.data).get(key)
-                    for key in (CONF_BASE_URL, CONF_MODEL)
-                },
+                {key: (user_input or entry.data).get(key) for key in (CONF_BASE_URL, CONF_MODEL)},
             ),
             errors=errors,
         )
@@ -242,9 +228,7 @@ class DecisionModelsConfigFlow(ConfigFlow, domain=DOMAIN):
 class DecisionModelsOptionsFlow(OptionsFlow):
     """Which entities may be sent, the model, and the limits."""
 
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=user_input)
         options = self.config_entry.options

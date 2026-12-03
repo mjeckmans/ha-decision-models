@@ -238,6 +238,7 @@ stand-in, not yet against a real server. English texts only.
 uv venv --python 3.14 .venv
 uv pip install pytest-homeassistant-custom-component
 .venv/bin/python -m pytest --cov=custom_components.decision_models
+ruff check . && ruff format --check .
 ```
 
 The integration follows Home Assistant's integration quality scale where a

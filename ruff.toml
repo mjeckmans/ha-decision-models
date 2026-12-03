@@ -1,0 +1,27 @@
+target-version = "py313"
+line-length = 100
+
+[lint]
+select = [
+    "E", "W", "F",   # pycodestyle, pyflakes
+    "I",             # import order
+    "B",             # likely bugs
+    "UP",            # outdated syntax
+    "SIM",           # simplifications
+    "RUF",           # ruff's own
+    "S",             # security
+    "ASYNC",         # async mistakes
+    "PL",            # pylint
+    "C4", "PIE", "RET",
+]
+ignore = [
+    "PLR0913",  # Home Assistant signatures take many arguments
+    "PLR2004",  # small literal numbers are clearer inline
+    "ASYNC109", # the wait comes from the options and is passed down on purpose
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106", "PLC0415"]
+
+[lint.isort]
+known-first-party = ["custom_components.decision_models"]

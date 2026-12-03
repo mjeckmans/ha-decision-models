@@ -97,9 +97,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: DecisionModelsConfigEntry
-) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: DecisionModelsConfigEntry) -> bool:
     provider = provider_from_config(async_get_clientsession(hass), entry.data)
     try:
         await provider.validate()
@@ -120,9 +118,7 @@ async def async_setup_entry(
     return True
 
 
-async def async_unload_entry(
-    hass: HomeAssistant, entry: DecisionModelsConfigEntry
-) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: DecisionModelsConfigEntry) -> bool:
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 

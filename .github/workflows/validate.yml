@@ -23,6 +23,13 @@ jobs:
         with:
           category: integration
 
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/ruff-action@v3
+      - run: ruff format --check .
+
   tests:
     runs-on: ubuntu-latest
     steps:
