@@ -1,5 +1,7 @@
 # Decision Models for Home Assistant
 
+[![Validate](https://github.com/mjeckmans/ha-decision-models/actions/workflows/validate.yml/badge.svg)](https://github.com/mjeckmans/ha-decision-models/actions/workflows/validate.yml)
+
 Lets automations ask **decision models**: models that do not chat, but answer
 typed questions in one pass, with probabilities, in a fraction of a second.
 
@@ -23,22 +25,41 @@ Actions:
 
 Both actions return their answer to the automation that called them.
 
+Some things it suits: deciding whether an alert is worth sending now or can
+wait, whether it is a good moment to air a room given the air inside and the
+weather outside, which of several topics deserve a mention in a morning
+summary, or pulling an order number and a date out of a message.
+
 This is an unofficial integration and is not affiliated with Cloudflare or
 any other provider.
+
+**Status:** early (0.1). The Cloudflare provider runs daily against the real
+service. The System One provider has so far only been tested against a
+stand-in built from the published API descriptions.
 
 ## What leaves your home
 
 Only what you put in a call: the entities you name (each must be on the
 allow-list in the integration's options), any context you add, and your
 questions, to the provider you chose (a local server keeps it at home). For
-an entity that is its name, area, state, unit and the minutes
-since it last changed. Nothing is sent on its own; there is no polling.
+an entity that is its name, area, state, unit and the minutes since it last
+changed. Nothing is sent on its own; there is no polling.
+
+The allow-list covers the entities you name. Text you write into `context`
+is sent as it is, including anything a template in it reads from other
+entities, so that part is yours to watch.
 
 ## Setup
 
-1. Copy `custom_components/decision_models` into your Home Assistant
-   configuration folder, or add this repository to the Marketplace as a
-   custom repository, and restart Home Assistant.
+Needs Home Assistant 2026.10 or later.
+
+1. Install it, one of two ways, and restart Home Assistant:
+   - In the Marketplace (formerly HACS), add
+     `https://github.com/mjeckmans/ha-decision-models` as a custom repository
+     of the type Integration, then install "Decision Models" from it.
+   - Or copy the folder `custom_components/decision_models` from this
+     repository into the `custom_components` folder of your Home Assistant
+     configuration.
 2. Settings, Devices & services, Add integration, "Decision Models", and pick
    the provider:
    - **Cloudflare Workers AI**: your account ID and an API token with the
@@ -59,8 +80,8 @@ since it last changed. Nothing is sent on its own; there is no polling.
 
 ![The options, with the list of entities that may be sent](docs/options.png)
 
-Options: the default decision model, calls allowed
-per day, how long to wait for an answer, and the "uncertain band".
+Options: the default decision model, calls allowed per day, how long to wait
+for an answer, and the "uncertain band".
 
 ## Decide
 
@@ -150,6 +171,10 @@ Extraction needs Cloudflare Workers AI; the System One API has no extraction.
 Returns `values` (name to value, `null` when the text does not say) and the
 model's full `answers` with confidences.
 
+Known problem: with `reference_date` set, relative dates such as "tomorrow"
+have come back as the reference date itself. Written-out dates are read
+correctly. Do not rely on relative dates until this is understood.
+
 ## When a call fails
 
 By default a failed call raises an error, like any other Home Assistant
@@ -175,7 +200,8 @@ then returns `ok: false` with an `error`, and the automation carries on:
 ```
 
 Calls that cannot be right always raise an error, before anything is sent: an
-entity that is not on the allow-list, a malformed question, no account set up.
+entity that is not on the allow-list, a malformed question, a model the
+provider does not have, no provider set up.
 
 ## Trying a decision before trusting it
 
@@ -210,7 +236,8 @@ test request that checks the login ("The light is on." and one question). The
 - **"Not on the list of entities that may be sent"**: add the entity in the
   integration's options.
 - **The integration shows "Failed to set up, will retry"**: the provider could
-  not be reached at startup (for a local server: is that computer on?). Home Assistant retries by itself.
+  not be reached at startup (for a local server: is that computer on?). Home
+  Assistant retries by itself.
 - **Every answer is uncertain**: give the model more to go on in `context`,
   and ask about one thing per question.
 - **`daily_limit`**: an automation is calling more often than expected. Check
@@ -223,14 +250,13 @@ test request that checks the login ("The light is on." and one question). The
 Delete the integration under Settings, Devices & services. That also removes
 its stored call count. Then remove the `custom_components/decision_models`
 folder (or uninstall it in the Marketplace) and restart Home Assistant. Revoke
-the API token in Cloudflare if nothing else uses it.
+the API token at the provider if nothing else uses it.
 
 ## Limits of this version
 
 No images or PDFs, no decision sensors. Google's and OpenAI's own decision
-APIs are not supported yet (they are not System One servers). The System One
-provider was built from the published API descriptions and tested against a
-stand-in, not yet against a real server. English texts only.
+APIs are not supported yet (they are not System One servers). Extraction works
+with Cloudflare only. English texts only. See also "Status" at the top.
 
 ## Development
 
