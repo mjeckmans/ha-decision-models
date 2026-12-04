@@ -235,7 +235,7 @@ Outdoor temperature: 4.3 °C. Last changed 12 minutes ago.
 
 | Fact | For | What is sent |
 |---|---|---|
-| `bands` | numbers | The band the reading is in, with its limits. Names with their upper limit, lowest first; the last one has `null`. |
+| `bands` | numbers | The band the reading is in, with its limits. Names with their upper limit; the highest one has `null`. They are ordered by their limits, however they are written. |
 | `change` | numbers | The difference against the reading that many minutes ago, for up to three windows. |
 | `quickly` | numbers | With it, the changes get a word: rising or falling quickly (at least this much over the shortest window), slowly, or steady. Without it only "rising", "falling" or "unchanged": what counts as quick differs per sensor and is yours to say. |
 | `low_high` | numbers | Lowest and highest reading in that many minutes. |
@@ -454,6 +454,13 @@ A decision can also live as an entity that holds the model's answer and
 keeps it current, without an automation and a template sensor to catch the
 answer. Under Settings, Devices & services, Decision Models, choose "Add
 decision" on a provider:
+
+![Decisions listed under their provider](docs/decisions.png)
+
+![The form of a decision](docs/decision-form.png)
+
+Home Assistant shows stored settings with their names in alphabetical
+order, as the bands above; what counts is each band's limit.
 
 - **Kind of answer.** Yes/no gives a binary sensor and a second sensor with
   the probability in percent, for graphs. A choice gives a sensor showing

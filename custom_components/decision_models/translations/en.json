@@ -100,8 +100,8 @@
           "daily_limit": "Further calls on the same day are not sent and count as failed.",
           "uncertain_band": "A yes/no answer whose probability is this close to 0.5 is marked as uncertain.",
           "timeout": "A call that takes longer than this many seconds counts as failed.",
-          "entity_facts": "Optional. Per entity, the bands a reading falls in, lowest first, each with its upper limit and the last with null; from what change over the shortest window it counts as quick; and by how much a number must move (step) before a call with Only when changed asks again. Example: sensor.bedroom_co2: {bands: {fresh: 800, acceptable: 1000, stale: 1400, very stale: null}, quickly: 100}. Used wherever the entity is sent.",
-          "periods": "Optional. Stretches of the day that mean something in this home, sent to the model while they apply. Example: [{name: quiet hours, from: '23:00', to: '07:00'}]."
+          "entity_facts": "Optional. Per entity, the bands a reading falls in, lowest first, each with its upper limit and the last with null; from what change over the shortest window it counts as quick; and by how much a number must move (step) before a call with Only when changed asks again. Write each entity id as a key with `bands` (names with their limits, such as `fresh: 800` and `stale: null`), `quickly` and `step` under it; the README has a full example. Used wherever the entity is sent.",
+          "periods": "Optional. Stretches of the day that mean something in this home, sent to the model while they apply. A list of entries, each with `name`, `from` and `to`, such as quiet hours from 23:00 to 07:00."
         }
       }
     },
@@ -358,7 +358,7 @@
             "entities": "As for the Decide action: a list of entity ids, or entries with facts such as `entity`, `bands`, `change`, `quickly` and `step`. They must be on this provider's allow-list. A number without bands or a step does not count as a change.",
             "watch": "Entities that are not sent but whose change should make the decision look again, for example ones the background's template reads.",
             "context": "Fixed background knowledge. A template is allowed. Keep bare readings and the clock out of it, or every look becomes a call.",
-            "rules": "Optional. Rules that answer without the model, as for the Decide action. The question is named `answer`, for example `answers: {answer: no}`.",
+            "rules": "Optional. Rules that answer without the model, as for the Decide action. The question is named `answer`, for example a rule with `answer: no` under its `answers`.",
             "periods": "Optional. Named periods for this decision: a list of entries with `name`, `from` and `to`. The one that applies is sent as a fact, and rules can turn on it.",
             "on_above": "For yes/no: the binary sensor turns on at this probability or more.",
             "off_below": "For yes/no: it turns off at this probability or less. In between it stays as it was, so it does not flip with every small change.",
@@ -394,7 +394,7 @@
             "entities": "As for the Decide action: a list of entity ids, or entries with facts such as `entity`, `bands`, `change`, `quickly` and `step`. They must be on this provider's allow-list. A number without bands or a step does not count as a change.",
             "watch": "Entities that are not sent but whose change should make the decision look again, for example ones the background's template reads.",
             "context": "Fixed background knowledge. A template is allowed. Keep bare readings and the clock out of it, or every look becomes a call.",
-            "rules": "Optional. Rules that answer without the model, as for the Decide action. The question is named `answer`, for example `answers: {answer: no}`.",
+            "rules": "Optional. Rules that answer without the model, as for the Decide action. The question is named `answer`, for example a rule with `answer: no` under its `answers`.",
             "periods": "Optional. Named periods for this decision: a list of entries with `name`, `from` and `to`. The one that applies is sent as a fact, and rules can turn on it.",
             "on_above": "For yes/no: the binary sensor turns on at this probability or more.",
             "off_below": "For yes/no: it turns off at this probability or less. In between it stays as it was, so it does not flip with every small change.",

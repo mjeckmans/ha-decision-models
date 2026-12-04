@@ -483,7 +483,9 @@ class DecisionSubentryFlow(ConfigSubentryFlow):
                 return self.async_update_and_abort(entry, existing, data=data)
             else:
                 return self.async_create_entry(title=title, data=data)
-        shown = user_input if user_input is not None else (existing.data if existing else {})
+        # An empty list to start from: an empty object field shows as ''.
+        fresh: dict[str, Any] = {CONF_ENTITIES: []}
+        shown = user_input if user_input is not None else (existing.data if existing else fresh)
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
