@@ -286,25 +286,31 @@ async def test_a_case_cannot_expect_an_answer_to_a_question_not_asked(hass, entr
         await call(hass, "test", questions=QUESTIONS, cases=[{"expect": {"needs_air": [1]}}])
 
 
-async def configure(hass, entry, **more):
+async def configure(hass, entry, **readings):
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    base = {
-        CONF_ALLOWED_ENTITIES: ["sensor.co2"],
-        "model": "clef-flash",
-        "daily_limit": 3,
-        "timeout": 10,
-        "uncertain_band": 0.15,
-    }
-    return await hass.config_entries.options.async_configure(result["flow_id"], {**base, **more})
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_ALLOWED_ENTITIES: ["sensor.co2"],
+            "model": "clef-flash",
+            "readings": readings,
+            "limits": {"daily_limit": 3, "timeout": 10, "uncertain_band": 15},
+        },
+    )
 
 
 async def test_options_store_checked_facts_and_periods(hass, entry):
+    # The form leaves the highest band's limit out.
+    bands = [
+        {"name": name} if limit is None else {"name": name, "up_to": limit}
+        for name, limit in BANDS.items()
+    ]
     result = await configure(
         hass,
         entry,
         **{
-            CONF_ENTITY_FACTS: {"sensor.co2": {"bands": BANDS, "quickly": 100}},
-            CONF_PERIODS: {"name": "quiet hours", "from": "23:00", "to": "7:00"},
+            CONF_ENTITY_FACTS: [{"entity": "sensor.co2", "bands": bands, "quickly": 100}],
+            CONF_PERIODS: [{"name": "quiet hours", "from": "23:00:00", "to": "07:00:00"}],
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -317,23 +323,32 @@ async def test_options_store_checked_facts_and_periods(hass, entry):
 
 
 @pytest.mark.parametrize(
-    ("more", "field", "error"),
+    ("readings", "error"),
     [
-        ({CONF_ENTITY_FACTS: {"sensor.co2": {"bands": {"a": 1}}}}, CONF_ENTITY_FACTS, "invalid"),
-        ({CONF_ENTITY_FACTS: ["sensor.co2"]}, CONF_ENTITY_FACTS, "invalid_entity_facts"),
-        ({CONF_ENTITY_FACTS: {"sensor.x": {"quickly": 1}}}, CONF_ENTITY_FACTS, "not_allowed"),
         (
-            {CONF_PERIODS: [{"name": "night", "from": "late", "to": "07:00"}]},
-            CONF_PERIODS,
-            "invalid",
+            {CONF_ENTITY_FACTS: [{"entity": "sensor.co2", "bands": [{"name": "a", "up_to": 1}]}]},
+            "invalid_entity_facts",
         ),
-        ({CONF_PERIODS: ["night"]}, CONF_PERIODS, "invalid_periods"),
+        (
+            {
+                CONF_ENTITY_FACTS: [
+                    {"entity": "sensor.co2", "step": 1},
+                    {"entity": "sensor.co2", "step": 2},
+                ]
+            },
+            "invalid_entity_facts",
+        ),
+        ({CONF_ENTITY_FACTS: [{"entity": "sensor.x", "quickly": 1}]}, "facts_entity_not_allowed"),
+        (
+            {CONF_PERIODS: [{"name": "", "from": "23:00:00", "to": "07:00:00"}]},
+            "invalid_periods",
+        ),
     ],
 )
-async def test_options_that_make_no_sense_are_shown_as_errors(hass, entry, more, field, error):
-    result = await configure(hass, entry, **more)
+async def test_options_that_make_no_sense_are_shown_as_errors(hass, entry, readings, error):
+    result = await configure(hass, entry, **readings)
     assert result["type"] is FlowResultType.FORM
-    assert error in result["errors"][field]
+    assert result["errors"] == {"base": error}
     assert result["description_placeholders"]["problem"]
 
 

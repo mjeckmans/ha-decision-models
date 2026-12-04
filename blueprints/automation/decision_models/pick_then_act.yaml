@@ -1,0 +1,441 @@
+blueprint:
+  name: "Decision Models: choose or score, then act"
+  description: >-
+    Asks one question whose answer is one of several options, or a level on a
+    scale, and runs your actions with that answer. Use it where yes or no is
+    too little: which scene fits, what to do with the washing, how urgent
+    something is. Your actions get the answer as variables and decide what
+    to do with it. Clear cases you name are settled by rule without a call.
+    When the call fails or the model is not sure enough, the fallback
+    applies. The question is asked only when the facts say something new,
+    and the actions run once per new answer. Run a decision as a trial
+    first.
+  domain: automation
+  author: Decision Models
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    question:
+      name: Question
+      description: >-
+        One question, for example: What should happen with the laundry? Or:
+        How urgent is watering the plants?
+      selector:
+        text:
+          multiline: true
+    kind:
+      name: Kind of answer
+      default: choice
+      selector:
+        select:
+          mode: list
+          options:
+            - label: A choice between options
+              value: choice
+            - label: A score on a scale
+              value: score
+    options:
+      name: Options (for a choice)
+      description: >-
+        At least two. The name is what your actions get; the meaning is what
+        the model reads. Make the meanings exclude each other.
+      default: []
+      selector:
+        object:
+          multiple: true
+          label_field: name
+          description_field: description
+          fields:
+            name:
+              label: "Name, for example: hang_out"
+              required: true
+              selector:
+                text:
+            description:
+              label: "What it means, for example: The washing is done and should be hung out now."
+              required: true
+              selector:
+                text:
+    levels:
+      name: Levels (for a score)
+      description: >-
+        At least two, lowest first, for example: Not needed, Soon, Now. The
+        first level is 0.
+      default: []
+      selector:
+        text:
+          multiple: true
+    label:
+      name: Label
+      description: >-
+        A short name, for example laundry. The last answer is remembered
+        under it.
+      selector:
+        text:
+    facts_section:
+      name: Facts
+      icon: mdi:format-list-bulleted
+      description: What the model reads.
+      input:
+        watched:
+          name: Watched entities
+          description: >-
+            A change in any of these makes the automation look again.
+            Usually the entities that are sent.
+          selector:
+            entity:
+              multiple: true
+
+        entities:
+          name: Entities to send
+          description: >-
+            One row per entity. Each must be among the entities that may be
+            sent (the integration's settings). For a number, add bands or a
+            step. The model then reads what the value means (for example:
+            stale) and is asked again only when that changes. A number with
+            neither is not watched.
+            A second row for the same entity can read one of its attributes
+            in place of the state, with bands and a trend of its own (for
+            example a thermostat's current temperature).
+          selector:
+            object:
+              multiple: true
+              label_field: entity
+              description_field: attribute
+              fields:
+                entity:
+                  label: Entity
+                  required: true
+                  selector:
+                    entity:
+                attribute:
+                  label: Read this attribute in place of the state (for example current_temperature)
+                  selector:
+                    text:
+                unit:
+                  label: Unit of that attribute (for example °C)
+                  selector:
+                    text:
+                bands:
+                  label: "Bands: names for ranges of the value"
+                  selector:
+                    object:
+                      multiple: true
+                      label_field: name
+                      description_field: up_to
+                      fields:
+                        name:
+                          label: "Name, for example: stale"
+                          required: true
+                          selector:
+                            text:
+                        up_to:
+                          label: Up to (leave empty for the highest band)
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                change:
+                  label: change window in minutes (up to three, for example 30 and 60)
+                  selector:
+                    text:
+                      multiple: true
+                quickly:
+                  label: "Quick: a change this large over the shortest window"
+                  selector:
+                    number:
+                      mode: box
+                      step: any
+                step:
+                  label: "Step: a move this large counts as a change"
+                  selector:
+                    number:
+                      mode: box
+                      step: any
+                low_high:
+                  label: Lowest and highest over the last
+                  selector:
+                    number:
+                      mode: box
+                      min: 1
+                      unit_of_measurement: min
+                changes:
+                  label: Number of changes over the last
+                  selector:
+                    number:
+                      mode: box
+                      min: 1
+                      unit_of_measurement: min
+                in_state:
+                  label: Say how long it has been in its current state
+                  selector:
+                    boolean:
+                attributes:
+                  label: attribute to send too (for example current_temperature)
+                  selector:
+                    text:
+                      multiple: true
+
+        context:
+          name: Background
+          description: >-
+            A few fixed sentences, for example: A bedroom used by two
+            adults. Outdoor air has about 420 ppm CO2. Leave out readings
+            and the time, because every change in this text causes a new
+            call.
+          default: ""
+          selector:
+            text:
+              multiline: true
+
+        periods:
+          name: Periods of the day
+          description: >-
+            Optional. Named times of day, for example night from 23:00 to
+            07:00. The current one is sent as a fact, and clear cases can
+            use it. When empty, the periods from the integration's settings
+            apply.
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: name
+              fields:
+                name:
+                  label: "Name, for example: night, everyone asleep"
+                  required: true
+                  selector:
+                    text:
+                from:
+                  label: From
+                  required: true
+                  selector:
+                    time:
+                to:
+                  label: To
+                  required: true
+                  selector:
+                    time:
+    act_section:
+      name: What to do
+      icon: mdi:play-circle-outline
+      description: >-
+        Your actions, how sure the model must be, and what happens otherwise.
+      input:
+        actions:
+          name: Actions
+          description: >-
+            Run once per new answer. They can use these variables: choice
+            (the option's name), level (a score's whole level, from 0),
+            level_name (that level's text), score (the exact score),
+            certainty (percent) and by_rule (the clear case that answered, if
+            one did). Use a Choose action to do different things per option
+            or level.
+          default: []
+          selector:
+            action:
+        sure_from:
+          name: How sure
+          description: >-
+            The chosen option, or the level the score rounds to, needs at
+            least this probability. With more options, probabilities are
+            lower: 50 is a lot among four. Raise it when a wrong action
+            costs more. A score from a server that sends no probabilities
+            with it is acted on as it is.
+          default: 50
+          selector:
+            number:
+              min: 20
+              max: 99
+              unit_of_measurement: "%"
+        fallback:
+          name: When the call fails or the model is not sure enough
+          description: >-
+            Leave empty to do nothing. Or name the option (or the level's
+            number) to act on instead: pick what is safe.
+          default: ""
+          selector:
+            text:
+    cases_section:
+      name: Clear cases
+      icon: mdi:gavel
+      description: >-
+        Optional. Cases a fixed rule settles without the model.
+      collapsed: true
+      input:
+        rules:
+          name: Clear cases
+          description: >-
+            Optional. Rules that answer without the model. When all conditions
+            of a rule are true, its answer stands. Several bands, states or
+            periods in one condition are written with "or" between them.
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: name
+              fields:
+                name:
+                  label: "Name, for example: fresh air"
+                  required: true
+                  selector:
+                    text:
+                when:
+                  label: When all of these are true
+                  required: true
+                  selector:
+                    object:
+                      multiple: true
+                      label_field: entity
+                      description_field: period
+                      fields:
+                        entity:
+                          label: Entity
+                          selector:
+                            entity:
+                        attribute:
+                          label: Of this attribute (leave empty for the state)
+                          selector:
+                            text:
+                        band:
+                          label: "Its band is, for example: fresh"
+                          selector:
+                            text:
+                        above:
+                          label: Its value is above
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                        below:
+                          label: Its value is below
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                        state:
+                          label: "Its state is, for example: open"
+                          selector:
+                            text:
+                        for_at_least:
+                          label: It has been in its state for at least
+                          selector:
+                            number:
+                              mode: box
+                              min: 0
+                              unit_of_measurement: min
+                        trend:
+                          label: Its trend is one of
+                          selector:
+                            select:
+                              multiple: true
+                              mode: dropdown
+                              options:
+                                - rising quickly
+                                - rising slowly
+                                - rising
+                                - steady
+                                - unchanged
+                                - falling
+                                - falling slowly
+                                - falling quickly
+                        period:
+                          label: "The period of the day is, for example: night"
+                          selector:
+                            text:
+                answer:
+                  label: Then the answer is (an option's name, or a level's number or text)
+                  required: true
+                  selector:
+                    text:
+    more_section:
+      name: More settings
+      icon: mdi:tune
+      description: >-
+        The provider and when to ask again.
+      collapsed: true
+      input:
+        provider:
+          name: Provider
+          description: >-
+            Needed only when several providers are set up.
+          default: ""
+          selector:
+            config_entry:
+              integration: decision_models
+
+        ask_again_after:
+          name: Ask again after
+          description: >-
+            When nothing changed, ask again once the answer is this old. The
+            actions then run again.
+          default:
+            days: 0
+            hours: 12
+            minutes: 0
+            seconds: 0
+          selector:
+            duration:
+              enable_day: true
+
+mode: queued
+max: 5
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input watched
+  # Also looks every quarter of an hour, so a new period of the day and
+  # "ask again after" take effect while the watched entities are quiet.
+  # Nothing is sent unless what the facts say has changed.
+  - trigger: time_pattern
+    minutes: "/15"
+
+variables:
+  kind: !input kind
+  levels: !input levels
+  sure_from: !input sure_from
+  fallback: !input fallback
+
+actions:
+  - action: decision_models.decide
+    data:
+      label: !input label
+      config_entry_id: !input provider
+      on_error: return
+      only_when_changed: true
+      ask_again_after: !input ask_again_after
+      entities: !input entities
+      context: !input context
+      periods: !input periods
+      rules: !input rules
+      questions:
+        - name: answer
+          type: !input kind
+          question: !input question
+          options: !input options
+          levels: !input levels
+    response_variable: result
+  # A skipped call is the old answer again: it was acted on when it was given.
+  - condition: template
+    value_template: "{{ not result.get('skipped', false) }}"
+  - variables:
+      answer: "{{ result.answers.answer if result.ok and 'answer' in result.answers else none }}"
+      by_rule: "{{ answer.get('by_rule', '') if answer is mapping else '' }}"
+      # Some servers send a score without its probabilities: then how sure
+      # the model is cannot be known, and the answer is taken as it is.
+      known: "{{ answer is mapping and answer.get('certainty') is not none }}"
+      certainty: "{{ (answer.certainty * 100) | round(1) if known else none }}"
+      sure: "{{ answer is mapping and (by_rule != '' or not known or certainty >= sure_from) }}"
+      # What is acted on: the model's answer when it is sure, else the fallback.
+      picked: >-
+        {% if sure %}{{ answer.choice if kind == 'choice' else answer.level }}
+        {% else %}{{ fallback }}{% endif %}
+      choice: "{{ (picked | string | trim) if kind == 'choice' else '' }}"
+      level: >-
+        {{ (picked | string | trim | int(-1)) if kind == 'score' and (picked | string | trim) != '' else -1 }}
+      level_name: "{{ levels[level] if kind == 'score' and 0 <= level < (levels | count) else '' }}"
+      score: "{{ answer.score if sure and kind == 'score' else level }}"
+  - condition: template
+    value_template: "{{ (picked | string | trim) != '' }}"
+  - sequence: !input actions

@@ -84,31 +84,49 @@
   "options": {
     "step": {
       "init": {
-        "title": "Decision Models",
+        "title": "Decision Models settings",
         "data": {
           "allowed_entities": "Entities that may be sent",
-          "model": "Decision model",
-          "daily_limit": "Calls allowed per day",
-          "timeout": "Wait for an answer",
-          "uncertain_band": "Uncertain band",
-          "entity_facts": "What readings mean (bands, quickly, step)",
-          "periods": "Named periods of the day"
+          "model": "Model"
         },
         "data_description": {
-          "allowed_entities": "Only these entities can be included in a decision. Their name, area, state, unit, the time since the last change and the facts an action asks for are sent to the provider.",
-          "model": "Used when an action does not name a model itself.",
-          "daily_limit": "Further calls on the same day are not sent and count as failed.",
-          "uncertain_band": "A yes/no answer whose probability is this close to 0.5 is marked as uncertain.",
-          "timeout": "A call that takes longer than this many seconds counts as failed.",
-          "entity_facts": "Optional. Per entity, the bands a reading falls in, lowest first, each with its upper limit and the last with null; from what change over the shortest window it counts as quick; and by how much a number must move (step) before a call with Only when changed asks again. Write each entity id as a key with `bands` (names with their limits, such as `fresh: 800` and `stale: null`), `quickly` and `step` under it; the README has a full example. Used wherever the entity is sent.",
-          "periods": "Optional. Stretches of the day that mean something in this home, sent to the model while they apply. A list of entries, each with `name`, `from` and `to`, such as quiet hours from 23:00 to 07:00."
+          "allowed_entities": "Only these can be used in a decision. Sent are the name, area, state, unit, the time since the last change, and the facts a decision asks for.",
+          "model": "Used when a decision or an action names no model."
+        },
+        "sections": {
+          "readings": {
+            "name": "What readings mean",
+            "description": "Optional. One row per entity: bands (names for ranges of the value, for example fresh up to 800), what counts as a quick change, and the step that counts as a change. They apply wherever the entity is sent. Periods are named times of day, for example night from 23:00 to 07:00.",
+            "data": {
+              "entity_facts": "Readings",
+              "periods": "Periods of the day"
+            },
+            "data_description": {
+              "entity_facts": "One row per entity: bands (names for ranges of the value, for example fresh up to 800), what counts as a quick change, and the step that counts as a change.",
+              "periods": "Named times of day, for example night from 23:00 to 07:00. The current one is sent as a fact, and clear cases can use it."
+            }
+          },
+          "limits": {
+            "name": "Limits",
+            "description": "How many calls a day, how long to wait, and when an answer counts as uncertain.",
+            "data": {
+              "daily_limit": "Calls per day",
+              "timeout": "Wait for an answer",
+              "uncertain_band": "Uncertain around 50 %"
+            },
+            "data_description": {
+              "daily_limit": "More calls on the same day are not sent and count as failed.",
+              "timeout": "A call that takes longer counts as failed.",
+              "uncertain_band": "A yes or no this close to 50 % is marked as uncertain. With 15, that is 35 % to 65 %."
+            }
+          }
         }
       }
     },
     "error": {
-      "invalid_entity_facts": "These facts are not understood: {problem}",
-      "facts_entity_not_allowed": "Facts can only be given for entities that may be sent: {problem}",
-      "invalid_periods": "These periods are not understood: {problem}"
+      "invalid_entity_facts": "A reading is not right: {problem}",
+      "facts_entity_not_allowed": "{problem} is not among the entities that may be sent. Add it there first.",
+      "invalid_periods": "A period is not right: {problem}"
     }
   },
   "entity": {
@@ -180,7 +198,7 @@
       "fields": {
         "entities": {
           "name": "Entities",
-          "description": "The entities the model should look at. Each must be allowed in the integration's options. In YAML an entity can be given with facts to work out for this call: bands, change (windows in minutes), quickly, low_high, in_state, changes."
+          "description": "The entities the model should look at. Each must be allowed in the integration's options. In YAML an entity can be given with facts to work out for this call: bands, change (windows in minutes), quickly, low_high, in_state, changes, attributes. With 'attribute' (and 'unit') a row reads that attribute in place of the state, with bands and change of its own."
         },
         "context": {
           "name": "Context",
@@ -224,7 +242,7 @@
         },
         "rules": {
           "name": "Rules",
-          "description": "Optional. Clear cases that are answered without asking the model, from the same facts. A list of rules, each with 'when' (an entity with band, above, below, state or trend; or a period) and 'answers' (per question: yes or no, an option, or a score). The first rule that holds answers a question; what the rules leave open goes to the model."
+          "description": "Optional. Clear cases that are answered without asking the model, from the same facts. A list of rules, each with 'when' (an entity with band, above, below, state, for_at_least or trend, about its state or about the 'attribute' named; or a period) and 'answers' (per question: yes or no, an option, or a score). The first rule that holds answers a question; what the rules leave open goes to the model."
         },
         "periods": {
           "name": "Periods",
@@ -331,90 +349,115 @@
       "entry_type": "Decision",
       "step": {
         "user": {
-          "title": "Add a decision",
-          "description": "A question about a set of facts whose answer is kept current as an entity. The model is asked only when what the facts say has changed. Nothing is sent while you fill this in; the settings are checked without a call.",
+          "title": "Add a decision (1 of 3): the question",
+          "description": "A decision is one question about a few entities. Its answer becomes an entity and is kept current. Nothing is sent to the model until you save.",
           "data": {
             "name": "Name",
             "question_type": "Kind of answer",
-            "question": "Question",
-            "criteria": "Options or levels",
-            "entities": "Facts: the entities to send",
-            "watch": "Also look when these change",
-            "context": "Background",
-            "rules": "Clear cases",
-            "periods": "Periods of the day",
-            "on_above": "Yes from",
-            "off_below": "No up to",
-            "ask_again_after": "Ask again after",
-            "min_gap": "Shortest time between calls",
-            "on_failure": "When a call fails",
-            "trial": "Trial"
+            "question": "Question"
           },
           "data_description": {
-            "name": "What the decision is called. Its entities and its label in result events are named after it; it cannot be changed later.",
-            "question_type": "Yes/no becomes a binary sensor with its probability as a second sensor. A choice becomes a sensor showing the chosen option. A score becomes a number from 0 up.",
-            "question": "One narrow question about the facts. Avoid negations.",
-            "criteria": "For a choice: each option's name with a short description, for example `air_now: Air the room now.` For a score: the levels as a list, lowest first. Leave empty for yes/no.",
-            "entities": "As for the Decide action: a list of entity ids, or entries with facts such as `entity`, `bands`, `change`, `quickly` and `step`. They must be on this provider's allow-list. A number without bands or a step does not count as a change.",
-            "watch": "Entities that are not sent but whose change should make the decision look again, for example ones the background's template reads.",
-            "context": "Fixed background knowledge. A template is allowed. Keep bare readings and the clock out of it, or every look becomes a call.",
-            "rules": "Optional. Rules that answer without the model, as for the Decide action. The question is named `answer`, for example a rule with `answer: no` under its `answers`.",
-            "periods": "Optional. Named periods for this decision: a list of entries with `name`, `from` and `to`. The one that applies is sent as a fact, and rules can turn on it.",
-            "on_above": "For yes/no: the binary sensor turns on at this probability or more.",
-            "off_below": "For yes/no: it turns off at this probability or less. In between it stays as it was, so it does not flip with every small change.",
-            "ask_again_after": "Ask even when nothing changed once the last answer is this old. A day by default.",
-            "min_gap": "However often the facts change, the model is asked at most this often.",
-            "on_failure": "Keep the last answer, or show the entities as unavailable.",
-            "trial": "While on, the entities carry \"trial\" in their name and attributes, so nobody builds on them by accident. Switch it off once you trust the answers."
+            "name": "For example: Bedroom needs air. The entities are named after it. It cannot be changed later.",
+            "question_type": "Yes or no gives a binary sensor and a probability sensor. A choice gives a sensor with the chosen option. A score gives a sensor with a number.",
+            "question": "Ask one thing, for example: Does the air in this room need to be exchanged? Questions with \"not\" in them get worse answers."
           }
         },
         "reconfigure": {
-          "title": "Change {name}",
-          "description": "Change the decision's question, facts or behaviour. The settings are checked without a call.",
+          "title": "Change {name} (1 of 3): the question",
+          "description": "Nothing is changed until you save in step 3.",
           "data": {
             "question_type": "Kind of answer",
-            "question": "Question",
-            "criteria": "Options or levels",
-            "entities": "Facts: the entities to send",
-            "watch": "Also look when these change",
-            "context": "Background",
-            "rules": "Clear cases",
-            "periods": "Periods of the day",
-            "on_above": "Yes from",
-            "off_below": "No up to",
-            "ask_again_after": "Ask again after",
-            "min_gap": "Shortest time between calls",
-            "on_failure": "When a call fails",
+            "question": "Question"
+          },
+          "data_description": {
+            "question_type": "Yes or no gives a binary sensor and a probability sensor. A choice gives a sensor with the chosen option. A score gives a sensor with a number.",
+            "question": "Ask one thing, for example: Does the air in this room need to be exchanged? Questions with \"not\" in them get worse answers."
+          }
+        },
+        "details": {
+          "title": "{name} (2 of 3): answers and facts",
+          "description": "Question: {question}",
+          "data": {
+            "options": "Options",
+            "levels": "level",
             "trial": "Trial"
           },
           "data_description": {
-            "question_type": "Yes/no becomes a binary sensor with its probability as a second sensor. A choice becomes a sensor showing the chosen option. A score becomes a number from 0 up.",
-            "question": "One narrow question about the facts. Avoid negations.",
-            "criteria": "For a choice: each option's name with a short description, for example `air_now: Air the room now.` For a score: the levels as a list, lowest first. Leave empty for yes/no.",
-            "entities": "As for the Decide action: a list of entity ids, or entries with facts such as `entity`, `bands`, `change`, `quickly` and `step`. They must be on this provider's allow-list. A number without bands or a step does not count as a change.",
-            "watch": "Entities that are not sent but whose change should make the decision look again, for example ones the background's template reads.",
-            "context": "Fixed background knowledge. A template is allowed. Keep bare readings and the clock out of it, or every look becomes a call.",
-            "rules": "Optional. Rules that answer without the model, as for the Decide action. The question is named `answer`, for example a rule with `answer: no` under its `answers`.",
-            "periods": "Optional. Named periods for this decision: a list of entries with `name`, `from` and `to`. The one that applies is sent as a fact, and rules can turn on it.",
-            "on_above": "For yes/no: the binary sensor turns on at this probability or more.",
-            "off_below": "For yes/no: it turns off at this probability or less. In between it stays as it was, so it does not flip with every small change.",
-            "ask_again_after": "Ask even when nothing changed once the last answer is this old. A day by default.",
-            "min_gap": "However often the facts change, the model is asked at most this often.",
-            "on_failure": "Keep the last answer, or show the entities as unavailable.",
-            "trial": "While on, the entities carry \"trial\" in their name and attributes, so nobody builds on them by accident. Switch it off once you trust the answers."
+            "options": "At least two. Each has a name and a sentence that says what it means.",
+            "levels": "At least two, lowest first, for example: Not needed, Soon, Now.",
+            "trial": "While on, the entity names end in (trial). Switch it off when you trust the answers."
+          },
+          "sections": {
+            "facts": {
+              "name": "Facts",
+              "description": "What the model reads. Add one row per entity. For a number, add bands or a step. The model then reads what the value means (for example: stale, or running for a washing machine's power) and is asked again only when that changes. For a door or a switch, tick how long it has been in its state. For a thermostat or a player, name the attributes to send too. To give an attribute bands or a trend of its own, such as a thermostat's current temperature, add a second row for the entity that reads this attribute in place of the state.",
+              "data": {
+                "entities": "Entities to send",
+                "context": "Background",
+                "watch": "Also look when these change"
+              },
+              "data_description": {
+                "entities": "One row per entity, from the entities that may be sent. For a number, add bands or a step. The model then reads what the value means (for example: stale) and is asked again only when that changes.",
+                "context": "A few fixed sentences, for example: A bedroom used by two adults. Outdoor air has about 420 ppm CO2. Templates work. Leave out readings and the time, because every change in this text causes a new call.",
+                "watch": "Optional. Entities that are not sent, for example ones a template in the background reads."
+              }
+            },
+            "cases": {
+              "name": "Periods of the day and clear cases",
+              "description": "Optional. Periods are named times of day, for example night from 23:00 to 07:00. A clear case is a rule that answers without the model: when all its conditions are true, its answer stands. Several bands, states or periods in one condition are written with \"or\" between them.",
+              "data": {
+                "periods": "Periods of the day",
+                "rules": "Clear cases"
+              },
+              "data_description": {
+                "periods": "Named times of day, for example night from 23:00 to 07:00. The current one is sent as a fact, and clear cases can use it.",
+                "rules": "Rules that answer without the model."
+              }
+            },
+            "behaviour": {
+              "name": "Thresholds and timing",
+              "description": "The defaults suit most decisions.",
+              "data": {
+                "on_above": "Yes from",
+                "off_below": "No up to",
+                "switch_margin": "Change to another option when it leads by",
+                "ask_again_after": "Ask again after",
+                "min_gap": "Shortest time between calls",
+                "on_failure": "When a call fails"
+              },
+              "data_description": {
+                "on_above": "The binary sensor turns on at this probability or higher.",
+                "off_below": "It turns off at this probability or lower. In between it keeps its state.",
+                "switch_margin": "The sensor keeps its option until another one is this much more likely. This stops two close options from swapping on every call. 0 always follows the latest answer.",
+                "ask_again_after": "When nothing changed, ask again once the answer is this old.",
+                "min_gap": "The model is asked at most this often.",
+                "on_failure": "What the entities show until a call works again."
+              }
+            }
+          }
+        },
+        "check": {
+          "title": "{name} (3 of 3): check",
+          "description": "**Question:** {question}\n\n**Answer:** {answer}\n\n**The model would read this now:**\n\n{facts}\n\n{cases}\n\nTrial is {trial}. Nothing has been sent.",
+          "menu_options": {
+            "save": "Save",
+            "change": "Go back and change"
           }
         }
       },
       "error": {
-        "name_taken": "Another decision of this provider already has this name, or the name has no letters or digits.",
-        "criteria_not_for_yes_no": "A yes/no question takes no options. Leave this empty.",
-        "criteria_choice": "A choice needs at least two options, each a name with a description.",
-        "criteria_score": "A score needs at least two levels, as a list.",
-        "thresholds": "\"No up to\" must not be above \"Yes from\".",
+        "name_empty": "The name needs at least one letter or digit.",
+        "name_taken": "Another decision of this provider has this name.",
+        "criteria_choice": "Add at least two options.",
+        "criteria_score": "Add at least two levels.",
+        "thresholds": "\"No up to\" cannot be higher than \"Yes from\".",
+        "ask_again_short": "\"Ask again after\" must be at least 5 minutes.",
+        "condition_empty": "Clear case \"{problem}\": every condition needs a band, a value above or below, a state, a time in its state, a trend or a period. An entity alone says nothing.",
         "invalid_decision": "These settings do not work: {problem}"
       },
       "abort": {
-        "reconfigure_successful": "The decision was changed."
+        "reconfigure_successful": "The decision was changed.",
+        "no_entities_allowed": "No entities may be sent yet. Open Configure on this provider and choose them first."
       }
     }
   }

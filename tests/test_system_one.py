@@ -262,9 +262,8 @@ async def test_the_options_take_any_model_name(hass, server):
         {
             CONF_ALLOWED_ENTITIES: [],
             CONF_MODEL: "nimble",
-            "daily_limit": 5,
-            "timeout": 120,
-            "uncertain_band": 0.1,
+            "readings": {},
+            "limits": {"daily_limit": 5, "timeout": 120, "uncertain_band": 10},
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY

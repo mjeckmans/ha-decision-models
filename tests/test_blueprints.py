@@ -1,0 +1,300 @@
+"""The blueprints, run as automations: other use cases than air, every kind of answer."""
+
+import shutil
+from pathlib import Path
+
+import pytest
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events
+
+from custom_components.decision_models.const import (
+    CONF_ACCOUNT_ID,
+    CONF_ALLOWED_ENTITIES,
+    CONF_API_TOKEN,
+    DOMAIN,
+)
+
+from .conftest import ACCOUNT, CLEF_FLASH_URL
+
+BLUEPRINTS = Path(__file__).parent.parent / "blueprints" / "automation" / "decision_models"
+WASHER = "sensor.washer_power"
+DOOR = "binary_sensor.washer_door"
+SOIL = "sensor.soil_moisture"
+ALLOWED = [WASHER, DOOR, SOIL, "media_player.tv", "sun.sun"]
+
+LAUNDRY_OPTIONS = [
+    {"name": "hang_out", "description": "The washing is done and should be hung out now."},
+    {"name": "wait", "description": "The machine is still running or was just emptied."},
+    {"name": "nothing", "description": "There is no washing to deal with."},
+]
+WATER_LEVELS = ["Not needed", "In the next days", "Today"]
+
+
+@pytest.fixture
+async def blueprints(hass, aioclient_mock):
+    """The blueprint files in place, a provider set up, and what the provider last got."""
+    target = Path(hass.config.path("blueprints", "automation", "decision_models"))
+    await hass.async_add_executor_job(lambda: shutil.copytree(BLUEPRINTS, target))
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=ACCOUNT,
+        title="Workers AI",
+        data={CONF_ACCOUNT_ID: ACCOUNT, CONF_API_TOKEN: "secret-token"},
+        options={CONF_ALLOWED_ENTITIES: ALLOWED},
+    )
+    entry.add_to_hass(hass)
+    reply(aioclient_mock, {"type": "noul", "noul": 0.9})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    yield
+    # The automations look every quarter of an hour; that timer must go.
+    if hass.services.has_service("automation", "turn_off"):
+        await hass.services.async_call(
+            "automation", "turn_off", {"entity_id": "all"}, blocking=True
+        )
+    await hass.async_add_executor_job(lambda: shutil.rmtree(target.parent.parent))
+
+
+def reply(aioclient_mock, answer):
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        CLEF_FLASH_URL,
+        json={
+            "success": True,
+            "result": {"answers": {"on": {"type": "noul", "noul": 0.99}, "answer": answer}},
+        },
+    )
+
+
+def sent(aioclient_mock):
+    """The last call that carried the question."""
+    return [one[2] for one in aioclient_mock.mock_calls if "answer" in one[2]["questions"]][-1]
+
+
+async def automation(hass, blueprint, **inputs):
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "id": "under_test",
+                "alias": "Under test",
+                "use_blueprint": {"path": f"decision_models/{blueprint}.yaml", "input": inputs},
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("automation.under_test") is not None
+
+
+def acted(**data):
+    """An action that says what it was given."""
+    return [{"event": "acted", "event_data": data}]
+
+
+def washer(hass, power, door="off"):
+    hass.states.async_set(WASHER, power, {"friendly_name": "Washer", "unit_of_measurement": "W"})
+    hass.states.async_set(DOOR, door, {"friendly_name": "Washer door", "device_class": "door"})
+
+
+async def settle(hass):
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_a_choice_runs_the_actions_with_the_option(hass, aioclient_mock, blueprints):
+    washer(hass, "410")
+    events = async_capture_events(hass, "acted")
+    await automation(
+        hass,
+        "pick_then_act",
+        question="What should happen with the laundry?",
+        kind="choice",
+        options=LAUNDRY_OPTIONS,
+        label="laundry",
+        watched=[WASHER, DOOR],
+        entities=[
+            {"entity": WASHER, "bands": [{"name": "idle", "up_to": 5}, {"name": "running"}]},
+            {"entity": DOOR, "in_state": True},
+        ],
+        rules=[
+            {
+                "name": "still running",
+                "when": [{"entity": WASHER, "band": "running"}],
+                "answer": "wait",
+            }
+        ],
+        actions=acted(choice="{{ choice }}", certainty="{{ certainty }}", rule="{{ by_rule }}"),
+    )
+    # Running: the clear case answers, nothing is sent.
+    washer(hass, "400")
+    await settle(hass)
+    assert events[-1].data == {"choice": "wait", "certainty": 100.0, "rule": "still running"}
+
+    # Done: the model picks, and is sure enough.
+    probabilities = {"hang_out": 0.81, "wait": 0.12, "nothing": 0.07}
+    reply(aioclient_mock, {"type": "choice", "choice": "hang_out", "probabilities": probabilities})
+    washer(hass, "2")
+    await settle(hass)
+    assert events[-1].data == {"choice": "hang_out", "certainty": 81.0, "rule": ""}
+    question = sent(aioclient_mock)["questions"]["answer"]
+    assert question["type"] == "choice"
+    assert list(question["criteria"]) == ["hang_out", "wait", "nothing"]
+    facts = sent(aioclient_mock)["state"]["facts"]
+    assert facts[0].startswith("Washer: 2 W, idle (below 5 W).")
+    assert facts[1].startswith("Washer door: closed for ")
+
+
+async def test_an_unsure_choice_takes_the_fallback_or_does_nothing(
+    hass, aioclient_mock, blueprints
+):
+    washer(hass, "2")
+    events = async_capture_events(hass, "acted")
+    unsure = {"hang_out": 0.4, "wait": 0.35, "nothing": 0.25}
+    reply(aioclient_mock, {"type": "choice", "choice": "hang_out", "probabilities": unsure})
+    await automation(
+        hass,
+        "pick_then_act",
+        question="What should happen with the laundry?",
+        kind="choice",
+        options=LAUNDRY_OPTIONS,
+        label="laundry",
+        watched=[WASHER],
+        entities=[{"entity": WASHER, "step": 1}],
+        sure_from=60,
+        fallback="nothing",
+        actions=acted(choice="{{ choice }}"),
+    )
+    washer(hass, "0")
+    await settle(hass)
+    assert [event.data for event in events] == [{"choice": "nothing"}]
+
+
+async def test_a_score_runs_the_actions_with_its_level(hass, aioclient_mock, blueprints):
+    hass.states.async_set(SOIL, "31", {"friendly_name": "Soil", "unit_of_measurement": "%"})
+    events = async_capture_events(hass, "acted")
+    await automation(
+        hass,
+        "pick_then_act",
+        question="How urgent is watering the plants?",
+        kind="score",
+        levels=WATER_LEVELS,
+        label="plants",
+        watched=[SOIL],
+        entities=[{"entity": SOIL, "step": 5}],
+        rules=[{"name": "wet", "when": [{"entity": SOIL, "above": 60}], "answer": "Not needed"}],
+        actions=acted(level="{{ level }}", name="{{ level_name }}", score="{{ score }}"),
+    )
+    distribution = {"0": 0.05, "1": 0.25, "2": 0.7}
+    reply(aioclient_mock, {"type": "score", "score": 1.65, "probabilities": distribution})
+    hass.states.async_set(SOIL, "18", {"friendly_name": "Soil", "unit_of_measurement": "%"})
+    await settle(hass)
+    assert events[-1].data == {"level": 2, "name": "Today", "score": 1.65}
+    assert sent(aioclient_mock)["questions"]["answer"] == {
+        "type": "score",
+        "instructions": "How urgent is watering the plants?",
+        "criteria": WATER_LEVELS,
+    }
+
+    # Wet soil is a clear case, given by the level's text.
+    hass.states.async_set(SOIL, "75", {"friendly_name": "Soil", "unit_of_measurement": "%"})
+    await settle(hass)
+    assert events[-1].data == {"level": 0, "name": "Not needed", "score": 0}
+
+    # A server that sends the score alone: how sure it is cannot be known,
+    # so the score is acted on as it is.
+    reply(aioclient_mock, {"type": "score", "score": 1.2})
+    hass.states.async_set(SOIL, "30", {"friendly_name": "Soil", "unit_of_measurement": "%"})
+    await settle(hass)
+    assert events[-1].data == {"level": 1, "name": "In the next days", "score": 1.2}
+
+
+@pytest.mark.parametrize(
+    ("kind", "extra", "answer", "reference", "agree", "model"),
+    [
+        ("noul", {}, {"type": "noul", "noul": 0.9}, "on", True, "yes"),
+        ("noul", {}, {"type": "noul", "noul": 0.9}, "off", False, "yes"),
+        (
+            "choice",
+            {"options": LAUNDRY_OPTIONS},
+            {"type": "choice", "choice": "hang_out", "probabilities": {"hang_out": 0.8}},
+            "hang_out",
+            True,
+            "hang_out",
+        ),
+        (
+            "choice",
+            {"options": LAUNDRY_OPTIONS},
+            {"type": "choice", "choice": "wait", "probabilities": {"wait": 0.7}},
+            "nothing",
+            False,
+            "wait",
+        ),
+        (
+            "score",
+            {"levels": WATER_LEVELS},
+            {"type": "score", "score": 1.8, "probabilities": {"2": 0.8}},
+            "Today",
+            True,
+            "2",
+        ),
+        (
+            "score",
+            {"levels": WATER_LEVELS},
+            {"type": "score", "score": 0.2, "probabilities": {"0": 0.8}},
+            "2",
+            False,
+            "0",
+        ),
+    ],
+)
+async def test_a_shadow_trial_compares_every_kind_of_answer(  # noqa: PLR0917
+    hass, aioclient_mock, blueprints, kind, extra, answer, reference, agree, model
+):
+    washer(hass, "2")
+    hass.states.async_set("input_select.reference", reference)
+    events = async_capture_events(hass, "decision_models_shadow")
+    reply(aioclient_mock, answer)
+    await automation(
+        hass,
+        "shadow_trial",
+        question="What does the model make of this?",
+        kind=kind,
+        reference="input_select.reference",
+        label="trial",
+        watched=[WASHER],
+        entities=[{"entity": WASHER, "step": 1}],
+        **extra,
+    )
+    washer(hass, "0")
+    await settle(hass)
+    assert len(events) == 1
+    assert events[0].data["agree"] is agree
+    assert str(events[0].data["model"]) == model
+
+
+async def test_a_shadow_trial_made_before_kinds_existed_still_asks_yes_or_no(
+    hass, aioclient_mock, blueprints
+):
+    washer(hass, "2")
+    hass.states.async_set("binary_sensor.reference", "on")
+    events = async_capture_events(hass, "decision_models_shadow")
+    await automation(
+        hass,
+        "shadow_trial",
+        question="Is the washing done?",
+        reference="binary_sensor.reference",
+        label="old",
+        watched=[WASHER],
+        entities=[{"entity": WASHER, "step": 1}],
+        rules=[
+            {"name": "r", "when": {"entity": WASHER, "above": 100}, "answers": {"answer": False}}
+        ],
+        more_questions={
+            "urgency": {"type": "score", "instructions": "How urgent?", "criteria": ["low", "high"]}
+        },
+        ask_again_after=180,
+    )
+    washer(hass, "0")
+    await settle(hass)
+    assert events[0].data["agree"] is True
+    assert set(sent(aioclient_mock)["questions"]) == {"answer", "urgency"}

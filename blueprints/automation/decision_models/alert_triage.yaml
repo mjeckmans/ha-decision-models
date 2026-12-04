@@ -1,18 +1,17 @@
 blueprint:
   name: "Decision Models: alert triage"
   description: >-
-    Decide what to do with a notification that is about to go out: tell now,
-    hold it until a time you choose, or drop it. You give the trigger, the
-    message, the facts the model may look at and what "deliver" means. Fixed
-    rules such as quiet hours go in "Clear cases" and are applied without
-    the model. When the call fails or the model is unsure, the message is
-    delivered: nothing is ever dropped silently. The message text is sent
-    to your provider together with the facts. A held message waits inside
-    this automation and is lost if Home Assistant restarts before the time.
+    Decides what happens to a notification that is about to go out: send it
+    now, hold it until a time you choose, or drop it. You give the trigger,
+    the message, the facts and the action that delivers. Fixed rules such as
+    quiet hours go under Clear cases and need no call. When the call fails
+    or the model is unsure, the message is delivered. The message text is
+    sent to your provider with the facts. A held message waits inside this
+    automation and is lost when Home Assistant restarts before its time.
   domain: automation
   author: Decision Models
   homeassistant:
-    min_version: 2025.1.0
+    min_version: 2026.10.0
   input:
     alert:
       name: When
@@ -21,83 +20,297 @@ blueprint:
         trigger:
     message:
       name: Message
-      description: The text of the alert. A template is allowed.
+      description: >-
+        The text of the alert, for example: CO2 in the bedroom is high. Time
+        to air the room. Templates work.
       selector:
         text:
           multiline: true
     deliver:
       name: Deliver
       description: >-
-        What to do to tell someone, usually a notify action. The text is
-        available as `{{ message }}`, and `{{ held }}` is true when it was
-        held back first.
+        What tells someone, usually a notify action. It can use two
+        variables: message (the text) and held (true when it was held
+        first).
       selector:
         action:
-    entities:
-      name: Entities to send
+    facts_section:
+      name: Facts
+      icon: mdi:format-list-bulleted
       description: >-
-        The facts the model may weigh, as for the Decide action: plain ids,
-        or entries with facts such as bands, change and quickly. They must
-        be on the integration's allow-list. May be empty.
-      default: []
-      selector:
-        object:
-    context:
-      name: Background
-      description: Who lives here and what matters to them, in a few fixed sentences.
-      default: ""
-      selector:
-        text:
-          multiline: true
-    periods:
-      name: Periods of the day
-      description: >-
-        Optional named periods, as for the Decide action: a list of entries
-        with name, from and to. Empty uses the periods stored in the
-        integration's options.
-      default: []
-      selector:
-        object:
-    rules:
+        Optional. What the model reads besides the message.
+      input:
+        entities:
+          name: Entities to send
+          description: >-
+            Optional. One row per entity. Each must be among the entities
+            that may be sent (the integration's settings). For a number, add
+            bands or a step. The model then reads what the value means (for
+            example: stale) and is asked again only when that changes. A
+            number with neither is not watched.
+            A second row for the same entity can read one of its attributes
+            in place of the state, with bands and a trend of its own (for
+            example a thermostat's current temperature).
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: entity
+              description_field: attribute
+              fields:
+                entity:
+                  label: Entity
+                  required: true
+                  selector:
+                    entity:
+                attribute:
+                  label: Read this attribute in place of the state (for example current_temperature)
+                  selector:
+                    text:
+                unit:
+                  label: Unit of that attribute (for example °C)
+                  selector:
+                    text:
+                bands:
+                  label: "Bands: names for ranges of the value"
+                  selector:
+                    object:
+                      multiple: true
+                      label_field: name
+                      description_field: up_to
+                      fields:
+                        name:
+                          label: "Name, for example: stale"
+                          required: true
+                          selector:
+                            text:
+                        up_to:
+                          label: Up to (leave empty for the highest band)
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                change:
+                  label: change window in minutes (up to three, for example 30 and 60)
+                  selector:
+                    text:
+                      multiple: true
+                quickly:
+                  label: "Quick: a change this large over the shortest window"
+                  selector:
+                    number:
+                      mode: box
+                      step: any
+                step:
+                  label: "Step: a move this large counts as a change"
+                  selector:
+                    number:
+                      mode: box
+                      step: any
+                low_high:
+                  label: Lowest and highest over the last
+                  selector:
+                    number:
+                      mode: box
+                      min: 1
+                      unit_of_measurement: min
+                changes:
+                  label: Number of changes over the last
+                  selector:
+                    number:
+                      mode: box
+                      min: 1
+                      unit_of_measurement: min
+                in_state:
+                  label: Say how long it has been in its current state
+                  selector:
+                    boolean:
+                attributes:
+                  label: attribute to send too (for example current_temperature)
+                  selector:
+                    text:
+                      multiple: true
+
+        context:
+          name: Background
+          description: >-
+            A few fixed sentences about who lives here and what matters to
+            them, for example: Two adults who sleep from 23:00 to 07:00.
+          default: ""
+          selector:
+            text:
+              multiline: true
+
+        periods:
+          name: Periods of the day
+          description: >-
+            Optional. Named times of day, for example night from 23:00 to
+            07:00. The current one is sent as a fact, and clear cases can
+            use it. When empty, the periods from the integration's settings
+            apply.
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: name
+              fields:
+                name:
+                  label: "Name, for example: night, everyone asleep"
+                  required: true
+                  selector:
+                    text:
+                from:
+                  label: From
+                  required: true
+                  selector:
+                    time:
+                to:
+                  label: To
+                  required: true
+                  selector:
+                    time:
+    cases_section:
       name: Clear cases
+      icon: mdi:gavel
       description: >-
-        Optional rules that decide without the model, as for the Decide
-        action. The question is named `what` and its options are `now`,
-        `hold` and `drop`, for example a period "quiet hours" with
-        `answers: {what: hold}`.
-      default: []
-      selector:
-        object:
-    hold_until:
-      name: Hold until
-      description: When a held message is delivered.
-      default: "07:30:00"
-      selector:
-        time:
-    sure_from:
-      name: How sure to hold or drop
+        Optional. Cases a fixed rule settles without the model.
+      collapsed: true
+      input:
+        rules:
+          name: Clear cases
+          description: >-
+            Optional. Rules that answer without the model. When all conditions
+            of a rule are true, its answer stands. Several bands, states or
+            periods in one condition are written with "or" between them.
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: name
+              fields:
+                name:
+                  label: "Name, for example: fresh air"
+                  required: true
+                  selector:
+                    text:
+                when:
+                  label: When all of these are true
+                  required: true
+                  selector:
+                    object:
+                      multiple: true
+                      label_field: entity
+                      description_field: period
+                      fields:
+                        entity:
+                          label: Entity
+                          selector:
+                            entity:
+                        attribute:
+                          label: Of this attribute (leave empty for the state)
+                          selector:
+                            text:
+                        band:
+                          label: "Its band is, for example: fresh"
+                          selector:
+                            text:
+                        above:
+                          label: Its value is above
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                        below:
+                          label: Its value is below
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                        state:
+                          label: "Its state is, for example: open"
+                          selector:
+                            text:
+                        for_at_least:
+                          label: It has been in its state for at least
+                          selector:
+                            number:
+                              mode: box
+                              min: 0
+                              unit_of_measurement: min
+                        trend:
+                          label: Its trend is one of
+                          selector:
+                            select:
+                              multiple: true
+                              mode: dropdown
+                              options:
+                                - rising quickly
+                                - rising slowly
+                                - rising
+                                - steady
+                                - unchanged
+                                - falling
+                                - falling slowly
+                                - falling quickly
+                        period:
+                          label: "The period of the day is, for example: night"
+                          selector:
+                            text:
+                answer:
+                  label: Then the answer is
+                  required: true
+                  selector:
+                    select:
+                      mode: list
+                      options:
+                        - label: Tell now
+                          value: now
+                        - label: Hold until later
+                          value: hold
+                        - label: Drop
+                          value: drop
+    more_section:
+      name: More settings
+      icon: mdi:tune
       description: >-
-        Holding or dropping needs at least this probability. Below it the
-        message is delivered now.
-      default: 60
-      selector:
-        number:
-          min: 50
-          max: 99
-          unit_of_measurement: "%"
-    label:
-      name: Label
-      description: A short name for this triage, used in result events and the logbook.
-      default: alert_triage
-      selector:
-        text:
-    provider:
-      name: Provider
-      description: Only needed when several providers are set up.
-      default: ""
-      selector:
-        config_entry:
-          integration: decision_models
+        When a held message goes out, how sure the model must be, and the
+        provider.
+      collapsed: true
+      input:
+        hold_until:
+          name: Hold until
+          description: When a held message is delivered.
+          default: "07:30:00"
+          selector:
+            time:
+        sure_from:
+          name: How sure to hold or drop
+          description: >-
+            Holding or dropping needs at least this probability. Below it
+            the message is delivered now.
+          default: 60
+          selector:
+            number:
+              min: 50
+              max: 99
+              unit_of_measurement: "%"
+        label:
+          name: Label
+          description: >-
+            A short name for this triage. It appears in result events and
+            the logbook.
+          default: alert_triage
+          selector:
+            text:
+
+        provider:
+          name: Provider
+          description: >-
+            Needed only when several providers are set up.
+          default: ""
+          selector:
+            config_entry:
+              integration: decision_models
 
 mode: parallel
 max: 10

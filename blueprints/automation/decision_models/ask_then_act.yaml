@@ -1,117 +1,345 @@
 blueprint:
   name: "Decision Models: ask, then act, with a fallback"
   description: >-
-    Ask one yes/no question whenever the watched entities change, and run
-    your actions for a clear yes or a clear no. An answer is clear when its
-    probability is at least the threshold (yes) or at most 100 minus the
-    threshold (no); clear cases you name are settled by rule without asking.
-    When the call fails or the answer is in between, the fallback you chose
-    applies. The question is asked only when what the facts say has changed,
-    and the actions run once per new answer, not on every reading.
-    Try a decision as a shadow trial before letting it act.
+    Asks one yes/no question when the watched entities change, and runs your
+    actions for a clear yes or a clear no. An answer is clear when its
+    probability reaches the threshold (yes) or is at most 100 minus the
+    threshold (no). Clear cases you name are settled by rule without a call.
+    When the call fails or the answer is in between, the fallback applies.
+    The question is asked only when the facts say something new, and the
+    actions run once per new answer. Run a decision as a shadow trial first.
   domain: automation
   author: Decision Models
   homeassistant:
-    min_version: 2025.1.0
+    min_version: 2026.10.0
   input:
-    watched:
-      name: Watched entities
-      description: A change of any of these runs the automation. Usually the same entities that are sent.
-      selector:
-        entity:
-          multiple: true
-    entities:
-      name: Entities to send
-      description: >-
-        The entities the model gets, as for the Decide action: plain ids, or
-        entries with facts such as bands, change, quickly and step. They must
-        be on the integration's allow-list. A number without bands or a step
-        does not count as a change.
-      selector:
-        object:
     question:
       name: Question
-      description: One narrow yes/no question about the facts.
-      selector:
-        text:
-          multiline: true
-    context:
-      name: Background
-      description: Fixed background knowledge. Keep readings and the time out of it.
-      default: ""
-      selector:
-        text:
-          multiline: true
-    periods:
-      name: Periods of the day
       description: >-
-        Optional named periods for this decision, as for the Decide action:
-        a list of entries with name, from and to. The one that applies is
-        sent as a fact, and rules can turn on it. Empty uses the periods
-        stored in the integration's options.
-      default: []
+        Ask one yes/no thing, for example: Does the air in this room need to
+        be exchanged? Questions with "not" in them get worse answers.
       selector:
-        object:
-    rules:
-      name: Clear cases
-      description: Optional rules that answer without the model, as for the Decide action. Their answer is named `answer`.
-      default: []
-      selector:
-        object:
+        text:
+          multiline: true
     label:
       name: Label
-      description: A short name for this decision. It is what the decision is remembered under.
+      description: >-
+        A short name, for example bedroom_air. The last answer is remembered
+        under it.
       selector:
         text:
-    threshold:
-      name: Threshold
-      description: How sure the model must be. Raise it when a wrong action costs more.
-      default: 70
-      selector:
-        number:
-          min: 50
-          max: 99
-          unit_of_measurement: "%"
-    yes_actions:
-      name: When the answer is yes
-      default: []
-      selector:
-        action:
-    no_actions:
-      name: When the answer is no
-      default: []
-      selector:
-        action:
-    fallback:
-      name: When the call fails or the answer is in between
-      description: Choose what is safe when nobody can tell.
-      default: nothing
-      selector:
-        select:
-          options:
-            - label: Do nothing
-              value: nothing
-            - label: Act as for yes
-              value: "yes"
-            - label: Act as for no
-              value: "no"
-    provider:
-      name: Provider
-      description: Only needed when several providers are set up.
-      default: ""
-      selector:
-        config_entry:
-          integration: decision_models
-    ask_again_after:
-      name: Ask again after
-      description: Ask even without a change once the last answer is this old. The actions then run again.
-      default: 720
-      selector:
-        number:
-          min: 5
-          max: 10080
-          unit_of_measurement: min
-          mode: box
+    facts_section:
+      name: Facts
+      icon: mdi:format-list-bulleted
+      description: What the model reads.
+      input:
+        watched:
+          name: Watched entities
+          description: >-
+            A change in any of these makes the automation look again.
+            Usually the entities that are sent.
+          selector:
+            entity:
+              multiple: true
+
+        entities:
+          name: Entities to send
+          description: >-
+            One row per entity. Each must be among the entities that may be
+            sent (the integration's settings). For a number, add bands or a
+            step. The model then reads what the value means (for example:
+            stale) and is asked again only when that changes. A number with
+            neither is not watched.
+            A second row for the same entity can read one of its attributes
+            in place of the state, with bands and a trend of its own (for
+            example a thermostat's current temperature).
+          selector:
+            object:
+              multiple: true
+              label_field: entity
+              description_field: attribute
+              fields:
+                entity:
+                  label: Entity
+                  required: true
+                  selector:
+                    entity:
+                attribute:
+                  label: Read this attribute in place of the state (for example current_temperature)
+                  selector:
+                    text:
+                unit:
+                  label: Unit of that attribute (for example °C)
+                  selector:
+                    text:
+                bands:
+                  label: "Bands: names for ranges of the value"
+                  selector:
+                    object:
+                      multiple: true
+                      label_field: name
+                      description_field: up_to
+                      fields:
+                        name:
+                          label: "Name, for example: stale"
+                          required: true
+                          selector:
+                            text:
+                        up_to:
+                          label: Up to (leave empty for the highest band)
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                change:
+                  label: change window in minutes (up to three, for example 30 and 60)
+                  selector:
+                    text:
+                      multiple: true
+                quickly:
+                  label: "Quick: a change this large over the shortest window"
+                  selector:
+                    number:
+                      mode: box
+                      step: any
+                step:
+                  label: "Step: a move this large counts as a change"
+                  selector:
+                    number:
+                      mode: box
+                      step: any
+                low_high:
+                  label: Lowest and highest over the last
+                  selector:
+                    number:
+                      mode: box
+                      min: 1
+                      unit_of_measurement: min
+                changes:
+                  label: Number of changes over the last
+                  selector:
+                    number:
+                      mode: box
+                      min: 1
+                      unit_of_measurement: min
+                in_state:
+                  label: Say how long it has been in its current state
+                  selector:
+                    boolean:
+                attributes:
+                  label: attribute to send too (for example current_temperature)
+                  selector:
+                    text:
+                      multiple: true
+
+        context:
+          name: Background
+          description: >-
+            A few fixed sentences, for example: A bedroom used by two
+            adults. Outdoor air has about 420 ppm CO2. Leave out readings
+            and the time, because every change in this text causes a new
+            call.
+          default: ""
+          selector:
+            text:
+              multiline: true
+
+        periods:
+          name: Periods of the day
+          description: >-
+            Optional. Named times of day, for example night from 23:00 to
+            07:00. The current one is sent as a fact, and clear cases can
+            use it. When empty, the periods from the integration's settings
+            apply.
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: name
+              fields:
+                name:
+                  label: "Name, for example: night, everyone asleep"
+                  required: true
+                  selector:
+                    text:
+                from:
+                  label: From
+                  required: true
+                  selector:
+                    time:
+                to:
+                  label: To
+                  required: true
+                  selector:
+                    time:
+    act_section:
+      name: What to do
+      icon: mdi:play-circle-outline
+      description: >-
+        Actions for a clear yes and a clear no, and what happens otherwise.
+      input:
+        yes_actions:
+          name: When the answer is yes
+          default: []
+          selector:
+            action:
+        no_actions:
+          name: When the answer is no
+          default: []
+          selector:
+            action:
+        threshold:
+          name: Threshold
+          description: >-
+            The probability a yes needs. A no needs 100 minus this, or less.
+            Raise it when a wrong action costs more.
+          default: 70
+          selector:
+            number:
+              min: 50
+              max: 99
+              unit_of_measurement: "%"
+        fallback:
+          name: When the call fails or the answer is in between
+          description: >-
+            Pick what is safe.
+          default: nothing
+          selector:
+            select:
+              options:
+                - label: Do nothing
+                  value: nothing
+                - label: Act as for yes
+                  value: "yes"
+                - label: Act as for no
+                  value: "no"
+    cases_section:
+      name: Clear cases
+      icon: mdi:gavel
+      description: >-
+        Optional. Cases a fixed rule settles without the model.
+      collapsed: true
+      input:
+        rules:
+          name: Clear cases
+          description: >-
+            Optional. Rules that answer without the model. When all conditions
+            of a rule are true, its answer stands. Several bands, states or
+            periods in one condition are written with "or" between them.
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: name
+              fields:
+                name:
+                  label: "Name, for example: fresh air"
+                  required: true
+                  selector:
+                    text:
+                when:
+                  label: When all of these are true
+                  required: true
+                  selector:
+                    object:
+                      multiple: true
+                      label_field: entity
+                      description_field: period
+                      fields:
+                        entity:
+                          label: Entity
+                          selector:
+                            entity:
+                        attribute:
+                          label: Of this attribute (leave empty for the state)
+                          selector:
+                            text:
+                        band:
+                          label: "Its band is, for example: fresh"
+                          selector:
+                            text:
+                        above:
+                          label: Its value is above
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                        below:
+                          label: Its value is below
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                        state:
+                          label: "Its state is, for example: open"
+                          selector:
+                            text:
+                        for_at_least:
+                          label: It has been in its state for at least
+                          selector:
+                            number:
+                              mode: box
+                              min: 0
+                              unit_of_measurement: min
+                        trend:
+                          label: Its trend is one of
+                          selector:
+                            select:
+                              multiple: true
+                              mode: dropdown
+                              options:
+                                - rising quickly
+                                - rising slowly
+                                - rising
+                                - steady
+                                - unchanged
+                                - falling
+                                - falling slowly
+                                - falling quickly
+                        period:
+                          label: "The period of the day is, for example: night"
+                          selector:
+                            text:
+                answer:
+                  label: Then the answer is
+                  required: true
+                  selector:
+                    select:
+                      mode: list
+                      options:
+                        - label: "Yes"
+                          value: "yes"
+                        - label: "No"
+                          value: "no"
+    more_section:
+      name: More settings
+      icon: mdi:tune
+      description: >-
+        The provider and when to ask again.
+      collapsed: true
+      input:
+        provider:
+          name: Provider
+          description: >-
+            Needed only when several providers are set up.
+          default: ""
+          selector:
+            config_entry:
+              integration: decision_models
+
+        ask_again_after:
+          name: Ask again after
+          description: >-
+            When nothing changed, ask again once the answer is this old. The
+            actions then run again.
+          default:
+            days: 0
+            hours: 12
+            minutes: 0
+            seconds: 0
+          selector:
+            duration:
+              enable_day: true
 
 mode: queued
 max: 5

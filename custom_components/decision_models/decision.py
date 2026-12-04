@@ -51,12 +51,14 @@ from .const import (
     CONF_QUESTION,
     CONF_QUESTION_TYPE,
     CONF_RULES,
+    CONF_SWITCH_MARGIN,
     CONF_TRIAL,
     CONF_WATCH,
     DEFAULT_ASK_AGAIN_AFTER,
     DEFAULT_MIN_GAP,
     DEFAULT_OFF_BELOW,
     DEFAULT_ON_ABOVE,
+    DEFAULT_SWITCH_MARGIN,
     DOMAIN,
     ON_ERROR_RETURN,
     ON_FAILURE_KEEP,
@@ -122,21 +124,17 @@ def call_data(
     return call
 
 
-async def async_check(
+async def async_preview(
     hass: HomeAssistant, entry_id: str, title: str, data: Mapping[str, Any]
-) -> str | None:
-    """Try a decision's settings without sending anything. Returns what is wrong."""
-    try:
-        await hass.services.async_call(
-            DOMAIN,
-            SERVICE_DECIDE,
-            {**call_data(hass, entry_id, title, data), ATTR_PREVIEW: True},
-            blocking=True,
-            return_response=True,
-        )
-    except (vol.Invalid, HomeAssistantError) as err:
-        return str(err)
-    return None
+) -> dict[str, Any]:
+    """What a decision would send right now. Sends nothing; raises when the settings do not work."""
+    return await hass.services.async_call(
+        DOMAIN,
+        SERVICE_DECIDE,
+        {**call_data(hass, entry_id, title, data), ATTR_PREVIEW: True},
+        blocking=True,
+        return_response=True,
+    )
 
 
 class Decision:
@@ -152,6 +150,7 @@ class Decision:
         self.trial: bool = bool(subentry.data.get(CONF_TRIAL, True))
         self.answer: dict[str, Any] | None = None
         self.yes: bool | None = None
+        self.choice: str | None = None
         self.asked_at: datetime | None = None
         self.model: str | None = None
         self.error: str | None = None
@@ -160,6 +159,7 @@ class Decision:
         self._unsubscribe: list[CALLBACK_TYPE] = []
         self._last_call: datetime | None = None
         self._pending: CALLBACK_TYPE | None = None
+        self._started: CALLBACK_TYPE | None = None
         self._running = False
         self._again = False
 
@@ -178,9 +178,15 @@ class Decision:
             self._unsubscribe.append(self.entry.async_on_state_change(self._set_up))
         else:
             # Entities are not all there yet while Home Assistant starts.
-            self._unsubscribe.append(
-                self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._look)
+            self._started = self.hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STARTED, self._on_started
             )
+
+    @callback
+    def _on_started(self, _: Event) -> None:
+        # A listener that has fired is gone; removing it again is an error.
+        self._started = None
+        self._schedule()
 
     @callback
     def _set_up(self) -> None:
@@ -192,6 +198,9 @@ class Decision:
         for unsubscribe in self._unsubscribe:
             unsubscribe()
         self._unsubscribe.clear()
+        if self._started:
+            self._started()
+            self._started = None
         if self._pending:
             self._pending()
             self._pending = None
@@ -286,6 +295,29 @@ class Decision:
         self.asked_at = dt_util.parse_datetime(asked_at) if asked_at else dt_util.utcnow()
         if self.kind == TYPE_NOUL:
             self.yes = self._steady(float(answer["probability"]))
+        elif self.kind == TYPE_CHOICE:
+            self.choice = self._steady_choice(answer)
+
+    def _steady_choice(self, answer: Mapping[str, Any]) -> str | None:
+        """The option to show: the held one, unless another clearly leads.
+
+        Two options the model rates almost alike would otherwise swap places
+        on every call. A rule's answer always stands.
+        """
+        chosen = answer.get("choice")
+        held = self.choice
+        probabilities = answer.get("probabilities") or {}
+        if (
+            held is None
+            or chosen == held
+            or answer.get("by_rule")
+            or held not in probabilities
+            or chosen not in probabilities
+        ):
+            return chosen
+        margin = float(self.data.get(CONF_SWITCH_MARGIN, DEFAULT_SWITCH_MARGIN))
+        lead = float(probabilities[chosen]) - float(probabilities[held])
+        return chosen if lead >= margin else held
 
     def _steady(self, probability: float) -> bool:
         """Yes and no with a gap between them, so the state does not flap."""
@@ -328,7 +360,17 @@ class Decision:
         }
         if self.answer is not None:
             attributes["uncertain"] = bool(self.answer.get("uncertain", False))
-            for key in ("probability", "probabilities", "legend"):
+            if self.kind == TYPE_CHOICE:
+                # What the last answer picked; the state may still hold another.
+                attributes["latest_choice"] = self.answer.get("choice")
+            for key in (
+                "probability",
+                "probabilities",
+                "legend",
+                "certainty",
+                "level",
+                "level_name",
+            ):
                 if key in self.answer:
                     attributes[key] = self.answer[key]
         if self.error:
@@ -348,7 +390,7 @@ class Decision:
         if self.kind == TYPE_NOUL:
             return self.yes
         if self.kind == TYPE_CHOICE:
-            return self.answer.get("choice")
+            return self.choice
         if self.kind == TYPE_SCORE:
             score = self.answer.get("score")
             return round(float(score), 2) if score is not None else None

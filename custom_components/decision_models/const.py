@@ -67,6 +67,7 @@ CONF_ASK_AGAIN_AFTER = "ask_again_after"
 CONF_MIN_GAP = "min_gap"
 CONF_ON_ABOVE = "on_above"
 CONF_OFF_BELOW = "off_below"
+CONF_SWITCH_MARGIN = "switch_margin"
 CONF_ON_FAILURE = "on_failure"
 CONF_TRIAL = "trial"
 TYPE_NOUL = "noul"
@@ -78,3 +79,5 @@ DEFAULT_ASK_AGAIN_AFTER = 1440
 DEFAULT_MIN_GAP = 60
 DEFAULT_ON_ABOVE = 0.65
 DEFAULT_OFF_BELOW = 0.35
+# A choice moves to another option only when that one leads by this much.
+DEFAULT_SWITCH_MARGIN = 0.10

@@ -1,115 +1,432 @@
 blueprint:
   name: "Decision Models: shadow trial"
   description: >-
-    Try a yes/no decision next to something you already trust, without acting
-    on it. Whenever the watched entities change, the question is asked (only
-    when what the facts say has changed), and the model's answer is compared
-    with a reference entity: an existing rule, a switch someone operates, or
-    what really happened. Nothing is switched and nobody is notified. Every
-    comparison fires the event `decision_models_shadow`; disagreements are
-    written to the logbook, and two optional counters keep score.
+    Tries a decision next to something you already trust. It acts on nothing
+    and notifies nobody. The answer can be yes or no, one of several
+    options, or a level on a scale. When the watched entities change and the
+    facts say something new, the question is asked and the answer is
+    compared with a reference entity: an existing rule, a switch or a
+    selector someone operates, or what really happened. Each comparison
+    fires the event decision_models_shadow. Disagreements go to the logbook,
+    and two optional counters keep score.
   domain: automation
   author: Decision Models
   homeassistant:
-    min_version: 2025.1.0
+    min_version: 2026.10.0
   input:
-    watched:
-      name: Watched entities
-      description: A change of any of these runs the trial. Usually the same entities that are sent.
-      selector:
-        entity:
-          multiple: true
-    entities:
-      name: Entities to send
-      description: >-
-        The entities the model gets, as for the Decide action: plain ids, or
-        entries with facts such as bands, change, quickly and step. They must
-        be on the integration's allow-list. A number without bands or a step
-        does not count as a change.
-      selector:
-        object:
     question:
       name: Question
-      description: One narrow yes/no question about the facts.
+      description: >-
+        One question, for example: Should the people living here be told now
+        to air the bedroom? Or: Which lighting fits what is going on in the
+        living room? Questions with "not" in them get worse answers.
       selector:
         text:
           multiline: true
-    context:
-      name: Background
-      description: Fixed background knowledge. Keep readings and the time out of it.
-      default: ""
+    kind:
+      name: Kind of answer
+      default: noul
+      selector:
+        select:
+          mode: list
+          options:
+            - label: Yes or no
+              value: noul
+            - label: A choice between options
+              value: choice
+            - label: A score on a scale
+              value: score
+    options:
+      name: Options (for a choice)
+      description: >-
+        At least two. The name is what your actions get; the meaning is what
+        the model reads. Make the meanings exclude each other.
+      default: []
+      selector:
+        object:
+          multiple: true
+          label_field: name
+          description_field: description
+          fields:
+            name:
+              label: "Name, for example: hang_out"
+              required: true
+              selector:
+                text:
+            description:
+              label: "What it means, for example: The washing is done and should be hung out now."
+              required: true
+              selector:
+                text:
+    levels:
+      name: Levels (for a score)
+      description: >-
+        At least two, lowest first, for example: Not needed, Soon, Now. The
+        first level is 0.
+      default: []
       selector:
         text:
-          multiline: true
-    periods:
-      name: Periods of the day
-      description: >-
-        Optional named periods for this decision, as for the Decide action:
-        a list of entries with name, from and to. The one that applies is
-        sent as a fact, and rules can turn on it. Empty uses the periods
-        stored in the integration's options.
-      default: []
-      selector:
-        object:
-    rules:
-      name: Clear cases
-      description: Optional rules that answer without the model, as for the Decide action. Their answer is named `answer`.
-      default: []
-      selector:
-        object:
-    more_questions:
-      name: More questions
-      description: >-
-        Optional further questions asked in the same call, as for the Decide
-        action (a name and a yes/no question, or a choice or score). They are
-        not compared with anything; their answers are in the
-        `decision_models_result` event under their names, next to `answer`.
-      default: {}
-      selector:
-        object:
+          multiple: true
     reference:
       name: Reference
-      description: The entity the answer is compared with. On (or home, open, above_horizon) counts as yes.
+      description: >-
+        The entity the answer is compared with. For yes or no: on, home,
+        open and above horizon count as yes. For a choice: its state is the
+        option's name (a dropdown helper, for example). For a score: its
+        state is the level's number or text.
       selector:
         entity:
     label:
       name: Label
-      description: A short name for this trial. It is what the decision is remembered under.
+      description: >-
+        A short name, for example bedroom_air. The last answer is remembered
+        under it.
       selector:
         text:
-    provider:
-      name: Provider
-      description: Only needed when several providers are set up.
-      default: ""
-      selector:
-        config_entry:
-          integration: decision_models
-    ask_again_after:
-      name: Ask again after
-      description: Ask even without a change once the last answer is this old.
-      default: 180
-      selector:
-        number:
-          min: 5
-          max: 1440
-          unit_of_measurement: min
-          mode: box
-    agree_counter:
-      name: Counter for agreements
-      description: Optional counter helper, raised when model and reference agree.
-      default: []
-      selector:
-        entity:
-          multiple: true
-          domain: counter
-    disagree_counter:
-      name: Counter for disagreements
-      description: Optional counter helper, raised when they differ.
-      default: []
-      selector:
-        entity:
-          multiple: true
-          domain: counter
+    facts_section:
+      name: Facts
+      icon: mdi:format-list-bulleted
+      description: What the model reads.
+      input:
+        watched:
+          name: Watched entities
+          description: >-
+            A change in any of these makes the automation look again.
+            Usually the entities that are sent.
+          selector:
+            entity:
+              multiple: true
+
+        entities:
+          name: Entities to send
+          description: >-
+            One row per entity. Each must be among the entities that may be
+            sent (the integration's settings). For a number, add bands or a
+            step. The model then reads what the value means (for example:
+            stale) and is asked again only when that changes. A number with
+            neither is not watched.
+            A second row for the same entity can read one of its attributes
+            in place of the state, with bands and a trend of its own (for
+            example a thermostat's current temperature).
+          selector:
+            object:
+              multiple: true
+              label_field: entity
+              description_field: attribute
+              fields:
+                entity:
+                  label: Entity
+                  required: true
+                  selector:
+                    entity:
+                attribute:
+                  label: Read this attribute in place of the state (for example current_temperature)
+                  selector:
+                    text:
+                unit:
+                  label: Unit of that attribute (for example °C)
+                  selector:
+                    text:
+                bands:
+                  label: "Bands: names for ranges of the value"
+                  selector:
+                    object:
+                      multiple: true
+                      label_field: name
+                      description_field: up_to
+                      fields:
+                        name:
+                          label: "Name, for example: stale"
+                          required: true
+                          selector:
+                            text:
+                        up_to:
+                          label: Up to (leave empty for the highest band)
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                change:
+                  label: change window in minutes (up to three, for example 30 and 60)
+                  selector:
+                    text:
+                      multiple: true
+                quickly:
+                  label: "Quick: a change this large over the shortest window"
+                  selector:
+                    number:
+                      mode: box
+                      step: any
+                step:
+                  label: "Step: a move this large counts as a change"
+                  selector:
+                    number:
+                      mode: box
+                      step: any
+                low_high:
+                  label: Lowest and highest over the last
+                  selector:
+                    number:
+                      mode: box
+                      min: 1
+                      unit_of_measurement: min
+                changes:
+                  label: Number of changes over the last
+                  selector:
+                    number:
+                      mode: box
+                      min: 1
+                      unit_of_measurement: min
+                in_state:
+                  label: Say how long it has been in its current state
+                  selector:
+                    boolean:
+                attributes:
+                  label: attribute to send too (for example current_temperature)
+                  selector:
+                    text:
+                      multiple: true
+
+        context:
+          name: Background
+          description: >-
+            A few fixed sentences, for example: A bedroom used by two
+            adults. Outdoor air has about 420 ppm CO2. Leave out readings
+            and the time, because every change in this text causes a new
+            call.
+          default: ""
+          selector:
+            text:
+              multiline: true
+
+        periods:
+          name: Periods of the day
+          description: >-
+            Optional. Named times of day, for example night from 23:00 to
+            07:00. The current one is sent as a fact, and clear cases can
+            use it. When empty, the periods from the integration's settings
+            apply.
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: name
+              fields:
+                name:
+                  label: "Name, for example: night, everyone asleep"
+                  required: true
+                  selector:
+                    text:
+                from:
+                  label: From
+                  required: true
+                  selector:
+                    time:
+                to:
+                  label: To
+                  required: true
+                  selector:
+                    time:
+    cases_section:
+      name: Clear cases and more questions
+      icon: mdi:gavel
+      description: >-
+        Optional. Cases a fixed rule settles, and further questions for the
+        same call.
+      collapsed: true
+      input:
+        rules:
+          name: Clear cases
+          description: >-
+            Optional. Rules that answer without the model. When all conditions
+            of a rule are true, its answer stands. Several bands, states or
+            periods in one condition are written with "or" between them.
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: name
+              fields:
+                name:
+                  label: "Name, for example: fresh air"
+                  required: true
+                  selector:
+                    text:
+                when:
+                  label: When all of these are true
+                  required: true
+                  selector:
+                    object:
+                      multiple: true
+                      label_field: entity
+                      description_field: period
+                      fields:
+                        entity:
+                          label: Entity
+                          selector:
+                            entity:
+                        attribute:
+                          label: Of this attribute (leave empty for the state)
+                          selector:
+                            text:
+                        band:
+                          label: "Its band is, for example: fresh"
+                          selector:
+                            text:
+                        above:
+                          label: Its value is above
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                        below:
+                          label: Its value is below
+                          selector:
+                            number:
+                              mode: box
+                              step: any
+                        state:
+                          label: "Its state is, for example: open"
+                          selector:
+                            text:
+                        for_at_least:
+                          label: It has been in its state for at least
+                          selector:
+                            number:
+                              mode: box
+                              min: 0
+                              unit_of_measurement: min
+                        trend:
+                          label: Its trend is one of
+                          selector:
+                            select:
+                              multiple: true
+                              mode: dropdown
+                              options:
+                                - rising quickly
+                                - rising slowly
+                                - rising
+                                - steady
+                                - unchanged
+                                - falling
+                                - falling slowly
+                                - falling quickly
+                        period:
+                          label: "The period of the day is, for example: night"
+                          selector:
+                            text:
+                answer:
+                  label: Then the answer is (yes or no, an option's name, or a level's number)
+                  required: true
+                  selector:
+                    text:
+        more_questions:
+          name: More questions
+          description: >-
+            Optional. Further questions for the same call. They are not compared
+            with anything. Their answers are in the result event (named
+            decision_models_result) under their names, next to "answer".
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: name
+              description_field: question
+              fields:
+                name:
+                  label: "Name, for example: urgency"
+                  required: true
+                  selector:
+                    text:
+                type:
+                  label: Kind of answer
+                  required: true
+                  selector:
+                    select:
+                      mode: list
+                      options:
+                        - label: Yes or no
+                          value: noul
+                        - label: A choice between options
+                          value: choice
+                        - label: A score on a scale
+                          value: score
+                question:
+                  label: "Question, for example: How urgent is airing the bedroom?"
+                  required: true
+                  selector:
+                    text:
+                options:
+                  label: Options (for a choice, at least two)
+                  selector:
+                    object:
+                      multiple: true
+                      label_field: name
+                      description_field: description
+                      fields:
+                        name:
+                          label: "Name, for example: air_now"
+                          required: true
+                          selector:
+                            text:
+                        description:
+                          label: "What it means, for example: Air the room now."
+                          required: true
+                          selector:
+                            text:
+                levels:
+                  label: level (for a score, lowest first, at least two)
+                  selector:
+                    text:
+                      multiple: true
+    more_section:
+      name: More settings
+      icon: mdi:tune
+      description: >-
+        The provider, when to ask again, and counters that keep score.
+      collapsed: true
+      input:
+        provider:
+          name: Provider
+          description: >-
+            Needed only when several providers are set up.
+          default: ""
+          selector:
+            config_entry:
+              integration: decision_models
+
+        ask_again_after:
+          name: Ask again after
+          description: >-
+            When nothing changed, ask again once the answer is this old.
+          default:
+            days: 0
+            hours: 3
+            minutes: 0
+            seconds: 0
+          selector:
+            duration:
+              enable_day: true
+
+        agree_counter:
+          name: Counter for agreements
+          description: >-
+            Optional. A counter helper that goes up when model and reference
+            agree.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              domain: counter
+        disagree_counter:
+          name: Counter for disagreements
+          description: >-
+            Optional. A counter helper that goes up when they differ.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              domain: counter
 
 mode: queued
 max: 5
@@ -130,7 +447,24 @@ variables:
   agree_counter: !input agree_counter
   disagree_counter: !input disagree_counter
   question: !input question
+  kind: !input kind
+  options: !input options
+  levels: !input levels
   more_questions: !input more_questions
+  # The compared question first, then the others: rows from the form, or the
+  # by-name form of earlier versions.
+  questions: >-
+    {% set rows = namespace(all=[{'name': 'answer', 'type': kind, 'question': question,
+                                  'options': options, 'levels': levels}]) %}
+    {% if more_questions is mapping %}
+      {% for name, one in more_questions.items() %}
+        {% set row = dict(one, name=name) if one is mapping else {'name': name, 'question': one} %}
+        {% set rows.all = rows.all + [row] %}
+      {% endfor %}
+    {% else %}
+      {% set rows.all = rows.all + (more_questions or []) %}
+    {% endif %}
+    {{ rows.all }}
 
 actions:
   - action: decision_models.decide
@@ -144,23 +478,39 @@ actions:
       context: !input context
       periods: !input periods
       rules: !input rules
-      questions: "{{ dict(more_questions or {}, answer=question) }}"
+      questions: "{{ questions }}"
     response_variable: result
   # A skipped call is the old answer again: it was compared when it was given.
   - condition: template
     value_template: "{{ result.ok and not result.get('skipped', false) and 'answer' in result.answers }}"
   - variables:
-      model_yes: "{{ result.answers.answer.yes }}"
-      reference_yes: "{{ states(reference) in ['on', 'home', 'open', 'above_horizon', 'yes', 'true'] }}"
-      agree: "{{ model_yes == reference_yes }}"
+      answer: "{{ result.answers.answer }}"
+      seen: "{{ states(reference) | lower | replace('_', ' ') | trim }}"
+      # Both sides in the same words: yes or no, an option's name, a level's number.
+      model_says: >-
+        {% if kind == 'choice' %}{{ answer.choice }}
+        {% elif kind == 'score' %}{{ answer.level }}
+        {% else %}{{ 'yes' if answer.yes else 'no' }}{% endif %}
+      reference_says: >-
+        {% if kind == 'choice' %}{{ states(reference) }}
+        {% elif kind == 'score' %}
+          {% set names = levels | map('lower') | list %}
+          {{ names.index(seen) if seen in names else states(reference) | float(-1) | round(0) | int }}
+        {% else %}{{ 'yes' if seen in ['on', 'home', 'open', 'above horizon', 'yes', 'true'] else 'no' }}{% endif %}
+      agree: >-
+        {{ (model_says | string | lower | replace('_', ' ') | trim)
+           == (reference_says | string | lower | replace('_', ' ') | trim) }}
+      known: "{{ answer.get('certainty') is not none }}"
+      certainty: "{{ (answer.certainty * 100) | round(1) if known else none }}"
   - event: decision_models_shadow
     event_data:
       label: "{{ label }}"
       agree: "{{ agree }}"
-      model: "{{ model_yes }}"
-      reference: "{{ reference_yes }}"
-      probability: "{{ result.answers.answer.probability }}"
-      by_rule: "{{ result.answers.answer.get('by_rule') }}"
+      model: "{{ model_says | string | trim }}"
+      reference: "{{ reference_says | string | trim }}"
+      certainty: "{{ certainty }}"
+      probability: "{{ answer.get('probability') }}"
+      by_rule: "{{ answer.get('by_rule') }}"
   - if:
       - condition: template
         value_template: "{{ not agree }}"
@@ -169,10 +519,10 @@ actions:
         data:
           name: "Shadow trial {{ label }}"
           message: >-
-            differs: the model says {{ 'yes' if model_yes else 'no' }}
-            ({{ (result.answers.answer.probability * 100) | round }} %),
+            differs: the model says {{ model_says | string | trim }}{{
+            ' (' ~ (certainty | round) ~ ' %)' if known else '' }},
             {{ state_attr(reference, 'friendly_name') or reference }} says
-            {{ 'yes' if reference_yes else 'no' }}.
+            {{ reference_says | string | trim }}.
       - if:
           - condition: template
             value_template: "{{ disagree_counter | length > 0 }}"

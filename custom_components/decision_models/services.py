@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -51,8 +51,11 @@ from .const import (
     MAX_QUESTIONS,
     ON_ERROR_RAISE,
     ON_ERROR_RETURN,
+    TYPE_CHOICE,
+    TYPE_NOUL,
+    TYPE_SCORE,
 )
-from .facts import SPEC_ENTITY, call_facts_schema, validate_period
+from .facts import SPEC_ATTRIBUTE, SPEC_ENTITY, call_facts_schema, validate_period
 from .providers import ProviderError
 from .state import FORM_FIELDS, FORM_TEXT, async_build, period_sentence
 
@@ -111,8 +114,49 @@ def _entities(value: Any) -> list[dict[str, Any]]:
     return [_entity(item) for item in cv.ensure_list(value)]
 
 
-QUESTIONS_SCHEMA = vol.All({cv.string: _question}, vol.Length(min=1, max=MAX_QUESTIONS))
+def _questions_by_name(value: Any) -> Any:
+    """Questions given as rows (name, type, question, options or levels), by name."""
+    if not isinstance(value, list):
+        return value
+    by_name: dict[str, Any] = {}
+    for row in value:
+        if not isinstance(row, Mapping) or not str(row.get("name") or "").strip():
+            raise vol.Invalid("a question row needs a name")
+        question: dict[str, Any] = {"type": row.get("type") or "noul"}
+        if words := row.get("question") or row.get("instructions"):
+            question["instructions"] = words
+        # A form gives both lists; the kind of answer says which one counts.
+        kind = question["type"]
+        if kind == TYPE_CHOICE and (options := row.get("options")):
+            question["criteria"] = {
+                str(one["name"]).strip(): str(one.get("description") or "").strip()
+                for one in options
+            }
+        elif kind == TYPE_SCORE and (levels := row.get("levels")):
+            question["criteria"] = [str(level) for level in levels]
+        elif kind != TYPE_NOUL and row.get("criteria"):
+            question["criteria"] = row["criteria"]
+        by_name[str(row["name"]).strip()] = question
+    return by_name
+
+
+QUESTIONS_SCHEMA = vol.All(
+    _questions_by_name, {cv.string: _question}, vol.Length(min=1, max=MAX_QUESTIONS)
+)
 CONTEXT_SCHEMA = vol.Any(cv.string, dict, list)
+
+
+def _minutes(value: Any) -> int:
+    """Minutes as a number, or as a duration field gives them (days, hours, minutes)."""
+    if isinstance(value, Mapping):
+        return int(
+            int(value.get("days") or 0) * 1440
+            + int(value.get("hours") or 0) * 60
+            + int(value.get("minutes") or 0)
+            + int(value.get("seconds") or 0) // 60
+        )
+    return int(value)
+
 
 DECIDE_SCHEMA = vol.Schema(
     {
@@ -123,7 +167,7 @@ DECIDE_SCHEMA = vol.Schema(
         vol.Optional(ATTR_FACTS_AS): vol.In([FORM_TEXT, FORM_FIELDS]),
         vol.Optional(ATTR_PREVIEW, default=False): cv.boolean,
         vol.Optional(ATTR_ONLY_WHEN_CHANGED, default=False): cv.boolean,
-        vol.Optional(ATTR_ASK_AGAIN_AFTER): vol.All(vol.Coerce(int), vol.Range(min=1)),
+        vol.Optional(ATTR_ASK_AGAIN_AFTER): vol.All(_minutes, vol.Range(min=1)),
         vol.Optional(ATTR_RULES, default=list): rules.RULES_SCHEMA,
         vol.Optional(CONF_PERIODS): vol.All(cv.ensure_list, [validate_period]),
         vol.Optional(CONF_MODEL): cv.string,
@@ -250,7 +294,12 @@ async def _async_decide(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
     stored = options.get(CONF_ENTITY_FACTS) or {}
     # What is stored with an entity (its bands) applies wherever it is used;
     # what the call says for itself comes on top.
-    specs = [{**stored.get(spec[SPEC_ENTITY], {}), **spec} for spec in call.data[ATTR_ENTITIES]]
+    # A row about an attribute is another reading: the entity's own bands
+    # do not fit it.
+    specs = [
+        spec if spec.get(SPEC_ATTRIBUTE) else {**stored.get(spec[SPEC_ENTITY], {}), **spec}
+        for spec in call.data[ATTR_ENTITIES]
+    ]
     if refused := sorted({spec[SPEC_ENTITY] for spec in specs} - allowed):
         raise ServiceValidationError(
             translation_domain=DOMAIN,
@@ -330,7 +379,7 @@ async def _async_decide(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
     else:
         # Every question was a clear case: nothing is sent or counted.
         result = {"ok": True}
-    decided = {**_decisions(result, band), **settled} if result["ok"] else {}
+    decided = {**_decisions(result, band, questions), **settled} if result["ok"] else {}
     response: dict[str, Any] = {
         "ok": result["ok"],
         "model": model,
@@ -391,9 +440,9 @@ def _settled(
     return rules.settle(given, specs, described, periods, questions)
 
 
-def _decisions(result: dict[str, Any], band: float) -> dict[str, Any]:
+def _decisions(result: dict[str, Any], band: float, questions: Mapping[str, Any]) -> dict[str, Any]:
     return {
-        key: _decision(answer, band)
+        key: _decision(answer, band, questions.get(key) or {})
         for key, answer in result.get("answers", {}).items()
         if isinstance(answer, dict)
     }
@@ -437,7 +486,7 @@ async def _async_test(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse
         if not result["ok"]:
             report.update(passed=False, error=result["error"])
         else:
-            answers = _decisions(result, band)
+            answers = _decisions(result, band, questions)
             report["answers"] = {
                 name: _compare(expected, answers.get(name) or {})
                 for name, expected in case["expect"].items()
@@ -540,18 +589,41 @@ async def _async_run(
     }
 
 
-def _decision(answer: dict[str, Any], band: float) -> dict[str, Any]:
-    """Add a plain verdict and an 'uncertain' flag to a model's answer."""
+def _decision(answer: dict[str, Any], band: float, question: Mapping[str, Any]) -> dict[str, Any]:
+    """Add a plain verdict to a model's answer, whatever its kind.
+
+    Every answer gets `certainty` (the probability of the verdict itself: of
+    yes or no as answered, of the chosen option, of the level the score
+    rounds to) and `uncertain`. A score also gets its whole `level` and that
+    level's text, so that what acts on it need not round.
+    """
     decided = dict(answer)
     kind = answer.get("type")
+    probabilities = answer.get("probabilities")
     if kind == "noul" and isinstance(answer.get("noul"), (int, float)):
         probability = float(decided.pop("noul"))
         decided["probability"] = probability
         decided["yes"] = probability >= 0.5
+        decided["certainty"] = max(probability, 1 - probability)
         decided["uncertain"] = abs(probability - 0.5) < band
-    elif kind == "choice" and isinstance(answer.get("probabilities"), dict):
-        top = max((float(p) for p in answer["probabilities"].values()), default=0.0)
+    elif kind == "choice" and isinstance(probabilities, dict):
+        top = max((float(p) for p in probabilities.values()), default=0.0)
         decided["uncertain"] = top < 0.5 + band
+        if (chosen := probabilities.get(answer.get("choice"))) is not None:
+            decided["certainty"] = float(chosen)
+    elif kind == "score" and isinstance(answer.get("score"), (int, float)):
+        levels = question.get("criteria")
+        highest = len(levels) - 1 if isinstance(levels, list) and levels else None
+        level = max(int(float(answer["score"]) + 0.5), 0)
+        if highest is not None:
+            level = min(level, highest)
+            decided["level_name"] = str(levels[level])
+        decided["level"] = level
+        decided["uncertain"] = False
+        # A score is an average: 1.0 can be "surely 1" or "half 0, half 2".
+        if isinstance(probabilities, dict) and str(level) in probabilities:
+            decided["certainty"] = float(probabilities[str(level)])
+            decided["uncertain"] = decided["certainty"] < 0.5 + band
     return decided
 
 

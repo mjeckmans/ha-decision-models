@@ -41,12 +41,29 @@ def test_a_band_settles_each_kind_of_question():
         "needs_air": {
             "type": "noul",
             "uncertain": False,
+            "certainty": 1.0,
             "by_rule": "fresh air",
             "probability": 0.0,
             "yes": False,
         },
-        "action": {"type": "choice", "uncertain": False, "by_rule": "fresh air", "choice": "leave"},
-        "urgency": {"type": "score", "uncertain": False, "by_rule": "fresh air", "score": 0},
+        "action": {
+            "type": "choice",
+            "uncertain": False,
+            "certainty": 1.0,
+            "by_rule": "fresh air",
+            "choice": "leave",
+            "probabilities": {"leave": 1.0, "open": 0.0},
+        },
+        "urgency": {
+            "type": "score",
+            "uncertain": False,
+            "certainty": 1.0,
+            "by_rule": "fresh air",
+            "score": 0,
+            "level": 0,
+            "level_name": "none",
+            "probabilities": {"0": 1.0, "1": 0.0, "2": 0.0},
+        },
     }
     assert settle([fresh], state="1250") == {}
 
@@ -191,6 +208,7 @@ async def test_a_clear_case_is_answered_without_a_call(hass, entry, aioclient_mo
     assert stale["answers"]["needs_air"] == {
         "type": "noul",
         "uncertain": False,
+        "certainty": 1.0,
         "by_rule": "very stale",
         "probability": 1.0,
         "yes": True,
@@ -269,3 +287,46 @@ def test_a_yes_no_answer_may_be_written_as_a_word(given, yes) -> None:
     answer = rules._answer("q", {"type": "noul"}, given, "rule 1")
     assert answer["yes"] is yes
     assert answer["probability"] == (1.0 if yes else 0.0)
+
+
+def test_a_rule_from_a_form_row_answers_the_one_question():
+    """Rows leave fields empty and give `answer` for the call's only question."""
+    row = {
+        "name": "fresh air",
+        "when": [{"entity": "sensor.co2", "band": "fresh", "state": "", "trend": []}],
+        "answer": "no",
+    }
+    only = {"what": YES_NO}
+    settled = rules.settle(parsed(row), [SPEC], [{"name": "CO2", "state": "700"}], (), only)
+    assert settled["what"]["yes"] is False
+    # With a question called `answer` among several, that is the one meant.
+    several = {"answer": SCORE, "other": YES_NO}
+    scored = rules.settle(
+        parsed({**row, "answer": 2.0}), [SPEC], [{"name": "CO2", "state": "700"}], (), several
+    )
+    assert scored["answer"]["score"] == 2
+    assert scored["answer"]["level_name"] == "now"
+    assert scored["answer"]["by_rule"] == "fresh air"
+    with pytest.raises(vol.Invalid, match="needs an answer"):
+        parsed({"when": {"period": "night"}})
+
+
+def test_questions_can_be_given_as_rows():
+    from custom_components.decision_models.services import QUESTIONS_SCHEMA
+
+    rows = [
+        {"name": "urgency", "type": "score", "question": "How urgent?", "levels": ["no", "soon"]},
+        {
+            "name": "action",
+            "type": "choice",
+            "question": "What?",
+            "options": [{"name": "open", "description": "Open it."}, {"name": "leave"}],
+        },
+        {"name": "needs_air", "question": "Air?"},
+    ]
+    questions = QUESTIONS_SCHEMA(rows)
+    assert questions["urgency"]["criteria"] == ["no", "soon"]
+    assert questions["action"]["criteria"] == {"open": "Open it.", "leave": ""}
+    assert questions["needs_air"] == {"type": "noul", "instructions": "Air?"}
+    with pytest.raises(vol.Invalid, match="needs a name"):
+        QUESTIONS_SCHEMA([{"question": "Air?"}])

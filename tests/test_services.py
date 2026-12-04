@@ -76,6 +76,7 @@ async def test_decide_sends_only_the_described_state_and_reads_the_answers(
         "type": "noul",
         "probability": 0.93,
         "yes": True,
+        "certainty": 0.93,
         "uncertain": False,
     }
     assert response["answers"]["maybe"]["uncertain"] is True

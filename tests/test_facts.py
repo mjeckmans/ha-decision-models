@@ -278,3 +278,53 @@ def test_what_a_call_may_ask_for():
     ):
         with pytest.raises(vol.Invalid):
             schema(wrong)
+
+
+def test_bands_can_be_written_as_rows_as_a_form_gives_them():
+    rows = [
+        {"name": "stale", "up_to": 1400},
+        {"name": "very stale"},
+        {"name": "fresh", "up_to": 800},
+    ]
+    assert list(f.validate_bands(rows).items()) == [
+        ("fresh", 800.0),
+        ("stale", 1400.0),
+        ("very stale", None),
+    ]
+    assert f.bands_as_rows({"b": None, "a": 5}) == [{"name": "a", "up_to": 5.0}, {"name": "b"}]
+    assert f.bands_as_rows("nonsense") == []
+
+
+@pytest.mark.parametrize("rows", [[{"up_to": 5}, {"name": "b"}], [{"name": "a"}, {"name": "a"}]])
+def test_band_rows_need_a_name_each_and_only_once(rows):
+    with pytest.raises(vol.Invalid):
+        f.validate_bands(rows)
+
+
+def test_an_entry_from_a_form_loses_what_was_left_empty():
+    schema = f.call_facts_schema(str)
+    assert schema(
+        {"entity": "sensor.co2", "bands": [], "change": ["30", "60"], "quickly": None, "step": ""}
+    ) == {"entity": "sensor.co2", "change": [30, 60]}
+
+
+def test_a_period_takes_a_time_with_seconds():
+    assert f.validate_period({"name": "night", "from": "23:00:00", "to": "07:00"}) == {
+        "name": "night",
+        "from": "23:00",
+        "to": "07:00",
+    }
+
+
+def test_ask_again_after_takes_minutes_or_a_duration():
+    from custom_components.decision_models.services import DECIDE_SCHEMA
+
+    def after(value):
+        return DECIDE_SCHEMA({"questions": {"q": "Is it?"}, "ask_again_after": value})[
+            "ask_again_after"
+        ]
+
+    assert after(180) == 180
+    assert after({"days": 1, "hours": 2, "minutes": 30, "seconds": 0}) == 1590
+    with pytest.raises(vol.Invalid):
+        after({"hours": 0, "minutes": 0, "seconds": 20})

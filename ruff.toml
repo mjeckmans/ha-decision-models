@@ -22,6 +22,8 @@ ignore = [
 
 [lint.per-file-ignores]
 "tests/*" = ["S101", "S105", "S106", "PLC0415"]
+# It borrows the small home of the use-case tests, a fixture named as its argument.
+"tests/test_attributes.py" = ["S101", "S105", "S106", "PLC0415", "F811"]
 
 [lint.isort]
 known-first-party = ["custom_components.decision_models"]

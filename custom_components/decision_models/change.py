@@ -17,7 +17,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .facts import SPEC_BANDS, SPEC_ENTITY, SPEC_QUICKLY, SPEC_STEP
+from .facts import SPEC_BANDS, SPEC_QUICKLY, SPEC_STEP, spec_key
 
 FIRST_TIME = "first time asked"
 
@@ -48,8 +48,8 @@ def snapshot(
     entities: dict[str, dict[str, Any]] = {}
     for spec, one in zip(specs, described, strict=True):
         state = one.get("state")
-        entities[spec[SPEC_ENTITY]] = {
-            "name": one.get("name") or spec[SPEC_ENTITY],
+        entities[spec_key(spec)] = {
+            "name": one.get("name") or spec_key(spec),
             "state": state,
             "unit": one.get("unit"),
             "value": _number(state),
@@ -58,6 +58,14 @@ def snapshot(
             # which flips with every small move.
             "trend": one.get("trend") if spec.get(SPEC_QUICKLY) else None,
             "counts": {key: value for key, value in one.items() if key.startswith("changes_")},
+            # How long, or how far off, in coarse brackets (facts.DURATION_BRACKETS).
+            "bracket": one.get("_bracket"),
+            # Attributes that are words; a number among them is not watched.
+            "words": {
+                key: value
+                for key, value in (one.get("attributes") or {}).items()
+                if _number(value) is None
+            },
         }
     return {
         "entities": entities,
@@ -92,21 +100,34 @@ def reasons(
     if set(previous["entities"]) != set(current["entities"]):
         found.append("entities changed")
         return found
-    steps = {spec[SPEC_ENTITY]: spec.get(SPEC_STEP) for spec in specs}
+    steps = {spec_key(spec): spec.get(SPEC_STEP) for spec in specs}
     for entity_id, now in current["entities"].items():
-        before = previous["entities"][entity_id]
-        name = now["name"]
-        if before["value"] is None or now["value"] is None:
-            if before["state"] != now["state"]:
-                found.append(f"{name}: {before['state']} → {now['state']}")
-        elif before["level"] != now["level"]:
-            found.append(f"{name}: {before['level']} → {now['level']}")
-        elif (step := steps.get(entity_id)) and abs(now["value"] - before["value"]) >= step:
-            found.append(f"{name}: {_reading(before)} → {_reading(now)} (step {step:g})")
-        if before["trend"] != now["trend"]:
-            found.append(f"{name}: {before['trend'] or 'no trend'} → {now['trend'] or 'no trend'}")
-        if before["counts"] != now["counts"]:
-            found.append(f"{name}: number of changes differs")
+        found.extend(_entity_reasons(previous["entities"][entity_id], now, steps.get(entity_id)))
+    return found
+
+
+def _entity_reasons(
+    before: Mapping[str, Any], now: Mapping[str, Any], step: float | None
+) -> list[str]:
+    """What changed about one entity, in words."""
+    found: list[str] = []
+    name = now["name"]
+    if before["value"] is None or now["value"] is None:
+        if before["state"] != now["state"]:
+            found.append(f"{name}: {before['state']} → {now['state']}")
+    elif before["level"] != now["level"]:
+        found.append(f"{name}: {before['level']} → {now['level']}")
+    elif step and abs(now["value"] - before["value"]) >= step:
+        found.append(f"{name}: {_reading(before)} → {_reading(now)} (step {step:g})")
+    if before["trend"] != now["trend"]:
+        found.append(f"{name}: {before['trend'] or 'no trend'} → {now['trend'] or 'no trend'}")
+    if before["counts"] != now["counts"]:
+        found.append(f"{name}: number of changes differs")
+    if before.get("bracket") != now.get("bracket") and now.get("bracket"):
+        found.append(f"{name}: {before.get('bracket') or 'no time'} → {now['bracket']}")
+    for key, value in (now.get("words") or {}).items():
+        if (old := (before.get("words") or {}).get(key)) != value:
+            found.append(f"{name} {key.replace('_', ' ')}: {old} → {value}")
     return found
 
 
@@ -114,7 +135,7 @@ def watching(specs: Sequence[Mapping[str, Any]], current: Mapping[str, Any]) -> 
     """Per entity, what would count as a change. Shown in a preview."""
     told: dict[str, str] = {}
     for spec in specs:
-        one = current["entities"][spec[SPEC_ENTITY]]
+        one = current["entities"][spec_key(spec)]
         parts: list[str] = []
         if one["value"] is None:
             parts.append("state")
@@ -128,6 +149,10 @@ def watching(specs: Sequence[Mapping[str, Any]], current: Mapping[str, Any]) -> 
             parts.append("trend")
         if one["counts"]:
             parts.append("number of changes")
+        if one.get("bracket"):
+            parts.append("how long, in brackets")
+        if one.get("words"):
+            parts.append("attributes: " + ", ".join(key.replace("_", " ") for key in one["words"]))
         told[one["name"]] = (
             ", ".join(parts) if parts else "not watched: a number needs bands or a step"
         )

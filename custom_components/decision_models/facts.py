@@ -13,7 +13,7 @@ without Home Assistant. Reading the history is in history.py.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -30,10 +30,23 @@ SPEC_IN_STATE = "in_state"
 SPEC_CHANGES = "changes"
 # Not a fact: how far a number must move before a call counts as changed.
 SPEC_STEP = "step"
+SPEC_ATTRIBUTES = "attributes"
+# The row is about this attribute, read as the reading in place of the state.
+SPEC_ATTRIBUTE = "attribute"
+SPEC_UNIT = "unit"
 
 # What may be stored with an entity, and what a call may add for itself.
 STORED_KEYS = (SPEC_BANDS, SPEC_QUICKLY, SPEC_STEP)
-FACT_KEYS = (SPEC_BANDS, SPEC_QUICKLY, SPEC_CHANGE, SPEC_RANGE, SPEC_IN_STATE, SPEC_CHANGES)
+FACT_KEYS = (
+    SPEC_BANDS,
+    SPEC_QUICKLY,
+    SPEC_CHANGE,
+    SPEC_RANGE,
+    SPEC_IN_STATE,
+    SPEC_CHANGES,
+    SPEC_ATTRIBUTES,
+    SPEC_ATTRIBUTE,
+)
 
 NOT_A_READING = ("unknown", "unavailable", "", None)
 
@@ -55,7 +68,30 @@ BINARY_WORDS: dict[str | None, tuple[str, str]] = {
     "connectivity": ("connected", "disconnected"),
     "battery": ("low", "normal"),
     "running": ("running", "not running"),
+    "battery_charging": ("charging", "not charging"),
+    "carbon_monoxide": ("carbon monoxide", "no carbon monoxide"),
+    "cold": ("cold", "not cold"),
+    "heat": ("hot", "not hot"),
+    "light": ("light", "no light"),
+    "moving": ("moving", "not moving"),
+    "power": ("power", "no power"),
+    "safety": ("unsafe", "safe"),
+    "sound": ("sound", "no sound"),
+    "tamper": ("tampered with", "not tampered with"),
+    "update": ("update available", "up to date"),
+    "vibration": ("vibration", "no vibration"),
 }
+
+# States that read badly as they are stored.
+STATE_WORDS = {"not_home": "away", "partlycloudy": "partly cloudy"}
+
+# A moment in time, given as one: "in 2 hours 15 minutes".
+MOMENT_CLASSES = ("timestamp", "date")
+
+# How long something has lasted is watched in these brackets (minutes): a door
+# open for 4 minutes and one open for 3 hours are different facts, one open
+# for 61 and for 62 minutes are not.
+DURATION_BRACKETS = (5, 15, 60, 180, 720, 1440)
 
 
 # --------------------------------------------------------------- validation
@@ -77,6 +113,8 @@ def validate_bands(value: Any) -> dict[str, float | None]:
     in does not count: stored settings do not keep it (Home Assistant saves
     them with their names sorted).
     """
+    if isinstance(value, list):
+        value = _bands_from_rows(value)
     if not isinstance(value, Mapping) or len(value) < 2:
         raise vol.Invalid("bands are at least two names, each with its upper limit")
     limits: dict[str, float] = {}
@@ -95,6 +133,43 @@ def validate_bands(value: Any) -> dict[str, float | None]:
     bands: dict[str, float | None] = dict(sorted(limits.items(), key=lambda item: item[1]))
     bands[top[0]] = None
     return bands
+
+
+BAND_NAME = "name"
+BAND_UP_TO = "up_to"
+
+
+def _bands_from_rows(rows: list[Any]) -> dict[str, Any]:
+    """Bands written as rows, as a form gives them: [{name: fresh, up_to: 800}, {name: stale}]."""
+    bands: dict[str, Any] = {}
+    for row in rows:
+        if not isinstance(row, Mapping) or not str(row.get(BAND_NAME) or "").strip():
+            raise vol.Invalid("each band needs a name")
+        name = str(row[BAND_NAME]).strip()
+        if name in bands:
+            raise vol.Invalid(f"band '{name}' is there twice")
+        limit = row.get(BAND_UP_TO)
+        bands[name] = None if limit in (None, "") else limit
+    return bands
+
+
+def bands_as_rows(bands: Any) -> list[dict[str, Any]]:
+    """Bands for a form, lowest first; what cannot be read is left out."""
+    try:
+        checked = validate_bands(bands)
+    except vol.Invalid:
+        return []
+    return [
+        {BAND_NAME: name} if limit is None else {BAND_NAME: name, BAND_UP_TO: limit}
+        for name, limit in checked.items()
+    ]
+
+
+def _given(value: Any) -> dict[str, Any]:
+    """An entry without what a form left empty."""
+    if not isinstance(value, Mapping):
+        raise vol.Invalid("an entity entry is an id or a mapping with 'entity'")
+    return {key: item for key, item in value.items() if item not in (None, "", [], {})}
 
 
 def _positive(value: Any) -> float:
@@ -124,7 +199,35 @@ _CALL_FACTS = {
     vol.Optional(SPEC_RANGE): _window,
     vol.Optional(SPEC_IN_STATE): bool,
     vol.Optional(SPEC_CHANGES): _window,
+    vol.Optional(SPEC_ATTRIBUTE): vol.All(str, vol.Length(min=1)),
+    vol.Optional(SPEC_UNIT): str,
+    vol.Optional(SPEC_ATTRIBUTES): vol.All(
+        lambda value: value if isinstance(value, list) else [value],
+        [vol.All(str, vol.Length(min=1))],
+        vol.Length(max=6),
+    ),
 }
+
+
+def spec_key(spec: Mapping[str, Any]) -> str:
+    """What one row of a call is known by: the entity, or one of its attributes.
+
+    An entity can be sent as itself and, in further rows, as an attribute
+    read as a reading ("climate.living:current_temperature").
+    """
+    attribute = spec.get(SPEC_ATTRIBUTE)
+    return f"{spec[SPEC_ENTITY]}:{attribute}" if attribute else spec[SPEC_ENTITY]
+
+
+def reading(value: Any) -> str:
+    """An attribute's value as a state would give it."""
+    if value is None:
+        return "unknown"
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, (int, float)):
+        return f"{value:g}"
+    return str(value)
 
 
 def validate_period(value: Any) -> dict[str, str]:
@@ -143,14 +246,16 @@ def validate_period(value: Any) -> dict[str, str]:
 
 def _clock(value: str) -> time:
     try:
-        return datetime.strptime(value.strip(), "%H:%M").time()
+        text = value.strip()
+        # A time picker gives seconds too.
+        return datetime.strptime(text, "%H:%M:%S" if text.count(":") == 2 else "%H:%M").time()
     except ValueError as err:
         raise vol.Invalid(f"'{value}' is not a time like 23:00") from err
 
 
 def call_facts_schema(entity_validator: Any) -> vol.Schema:
     """One entry of a call's entity list given with facts of its own."""
-    return vol.Schema({vol.Required(SPEC_ENTITY): entity_validator, **_CALL_FACTS})
+    return vol.All(_given, vol.Schema({vol.Required(SPEC_ENTITY): entity_validator, **_CALL_FACTS}))
 
 
 # ------------------------------------------------------------------ wording
@@ -233,11 +338,111 @@ def band_of(value: float, bands: Mapping[str, float | None], unit: str | None) -
 
 
 def state_word(state: str, domain: str, device_class: str | None) -> str:
-    """An on/off state in words that fit the kind of sensor."""
-    if domain != "binary_sensor" or state not in ("on", "off"):
+    """A state in words: on/off as fits the kind of sensor, "not_home" as "away"."""
+    if domain == "binary_sensor" and state in ("on", "off"):
+        on_word, off_word = BINARY_WORDS.get(device_class, ("on", "off"))
+        return on_word if state == "on" else off_word
+    if state in NOT_A_READING or as_number(state) is not None or device_class in MOMENT_CLASSES:
         return state
-    on_word, off_word = BINARY_WORDS.get(device_class, ("on", "off"))
-    return on_word if state == "on" else off_word
+    if state in STATE_WORDS:
+        return STATE_WORDS[state]
+    # Stored states are written with underscores (armed_away, below_horizon).
+    return state.replace("_", " ") if state == state.lower() else state
+
+
+def same_word(one: Any, other: Any) -> bool:
+    """Whether two state words mean the same, however they are spelled."""
+
+    def plain(value: Any) -> str:
+        return str(value).strip().lower().replace("_", " ")
+
+    return plain(one) == plain(other)
+
+
+def bracket(minutes: float) -> str:
+    """The bracket a length of time falls in, as it is watched."""
+    lower = 0
+    for upper in DURATION_BRACKETS:
+        if minutes < upper:
+            return f"{span(lower)} to {span(upper)}" if lower else f"under {span(upper)}"
+        lower = upper
+    return f"{int(minutes // 1440)} day{'' if minutes < 2880 else 's'} or more"
+
+
+def moment_words(state: str, now: datetime) -> tuple[str, str] | None:
+    """A moment as it reads from now, and the bracket it is watched in.
+
+    "in 2 hours 15 minutes (today 19:52)", "1 day 2 hours ago (yesterday
+    15:37)". None when the state is not a moment.
+    """
+    text = str(state)
+    day_only = len(text) == 10
+    try:
+        if day_only:
+            moment = datetime.combine(date.fromisoformat(text), time(), tzinfo=now.tzinfo)
+        else:
+            moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=now.tzinfo)
+    local = moment.astimezone(now.tzinfo)
+    days = (local.date() - now.date()).days
+    if days in (-1, 0, 1):
+        day = ("yesterday", "today", "tomorrow")[days + 1]
+    else:
+        day = local.strftime("%A %Y-%m-%d")
+    if day_only:
+        words = day if abs(days) <= 1 else (f"in {days} days" if days > 0 else f"{-days} days ago")
+        return (words if abs(days) <= 1 else f"{words} ({day})"), words
+    minutes = int((local - now).total_seconds() // 60)
+    clock = f"{day} {local.strftime('%H:%M')}"
+    if minutes >= 0:
+        return f"in {duration(minutes)} ({clock})", f"ahead, {bracket(minutes)}"
+    return f"{duration(-minutes)} ago ({clock})", f"past, {bracket(-minutes)}"
+
+
+def watched_bracket(
+    *,
+    state: str,
+    device_class: str | None,
+    last_changed: datetime,
+    now: datetime,
+    spec: Mapping[str, Any],
+) -> str | None:
+    """The bracket of time that is watched for an entity, if any.
+
+    For a moment how far off it is, otherwise how long the state has lasted
+    when that is among the facts asked for.
+    """
+    if device_class in MOMENT_CLASSES:
+        moment = moment_words(state, now)
+        return moment[1] if moment else None
+    if spec.get(SPEC_IN_STATE) and state not in NOT_A_READING:
+        return bracket(max((now - last_changed).total_seconds() // 60, 0))
+    return None
+
+
+def attribute_words(attributes: Mapping[str, Any], names: Sequence[str]) -> dict[str, str]:
+    """The named attributes that have a plain value, as words."""
+    found: dict[str, str] = {}
+    for name in names:
+        value = attributes.get(name)
+        if isinstance(value, bool):
+            found[name] = "yes" if value else "no"
+        elif isinstance(value, (int, float)):
+            found[name] = f"{value:g}"
+        elif isinstance(value, datetime):
+            found[name] = value.isoformat()
+        elif isinstance(value, str) and value.strip():
+            found[name] = value.strip() if len(value) <= 200 else value[:200].strip() + "…"
+        elif (
+            isinstance(value, (list, tuple))
+            and value
+            and all(isinstance(item, (str, int, float)) for item in value)
+        ):
+            found[name] = ", ".join(str(item) for item in value[:10])
+    return found
 
 
 # ------------------------------------------------------------------ history
@@ -296,6 +501,42 @@ def count_changes(history: History, since: datetime, to_state: str | None) -> in
 # ---------------------------------------------------------------- the facts
 
 
+def _number_facts(
+    value: float,
+    *,
+    unit: str | None,
+    decimals: int,
+    now: datetime,
+    spec: Mapping[str, Any],
+    history: History,
+) -> dict[str, Any]:
+    """The facts about a reading: its band, its changes, its lowest and highest."""
+    facts: dict[str, Any] = {}
+    suffix = f" {unit}" if unit else ""
+    if bands := spec.get(SPEC_BANDS):
+        facts["level"] = band_of(value, bands, unit)
+    changes: dict[int, float] = {}
+    for minutes in spec.get(SPEC_CHANGE, ()):
+        before = value_at(history, now - timedelta(minutes=minutes))
+        if before is None:
+            continue
+        changes[minutes] = value - before
+        facts[f"change_{span_key(minutes)}"] = f"{changes[minutes]:+.{decimals}f}{suffix}"
+    if word := trend_word(changes, spec.get(SPEC_QUICKLY)):
+        facts["trend"] = word
+    if minutes := spec.get(SPEC_RANGE):
+        since = now - timedelta(minutes=minutes)
+        readings = [as_number(s) for changed, s in history if changed >= since]
+        if (start := value_at(history, since)) is not None:
+            readings.append(start)
+        numbers = [reading for reading in readings if reading is not None] + [value]
+        if len(numbers) > 1:
+            facts[f"range_{span_key(minutes)}"] = (
+                f"{number(min(numbers), decimals)} to {number(max(numbers), decimals)}{suffix}"
+            )
+    return facts
+
+
 def entity_facts(
     *,
     state: str,
@@ -306,6 +547,7 @@ def entity_facts(
     now: datetime,
     spec: Mapping[str, Any],
     history: History,
+    attributes: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The facts asked for about one entity, as fields.
 
@@ -314,36 +556,21 @@ def entity_facts(
     """
     facts: dict[str, Any] = {}
     value = as_number(state)
-    suffix = f" {unit}" if unit else ""
     decimals = decimals_of(state)
 
     if value is not None:
-        if bands := spec.get(SPEC_BANDS):
-            facts["level"] = band_of(value, bands, unit)
-        changes: dict[int, float] = {}
-        for minutes in spec.get(SPEC_CHANGE, ()):
-            before = value_at(history, now - timedelta(minutes=minutes))
-            if before is None:
-                continue
-            changes[minutes] = value - before
-            facts[f"change_{span_key(minutes)}"] = f"{changes[minutes]:+.{decimals}f}{suffix}"
-        if word := trend_word(changes, spec.get(SPEC_QUICKLY)):
-            facts["trend"] = word
-        if minutes := spec.get(SPEC_RANGE):
-            since = now - timedelta(minutes=minutes)
-            readings = [as_number(s) for changed, s in history if changed >= since]
-            if (start := value_at(history, since)) is not None:
-                readings.append(start)
-            numbers = [reading for reading in readings if reading is not None] + [value]
-            if len(numbers) > 1:
-                facts[f"range_{span_key(minutes)}"] = (
-                    f"{number(min(numbers), decimals)} to {number(max(numbers), decimals)}{suffix}"
-                )
+        facts.update(
+            _number_facts(value, unit=unit, decimals=decimals, now=now, spec=spec, history=history)
+        )
 
     word = state_word(state, domain, device_class)
-    if spec.get(SPEC_IN_STATE) and state not in NOT_A_READING:
+    if device_class in MOMENT_CLASSES and (moment := moment_words(state, now)):
+        facts["when"] = moment[0]
+    elif spec.get(SPEC_IN_STATE) and state not in NOT_A_READING:
         lasted = max(int((now - last_changed).total_seconds() // 60), 0)
         facts["in_state"] = f"{word} for {duration(lasted)}"
+    if found := attribute_words(attributes or {}, spec.get(SPEC_ATTRIBUTES, ())):
+        facts["attributes"] = found
     if (minutes := spec.get(SPEC_CHANGES)) and history:
         binary = domain == "binary_sensor"
         times = count_changes(history, now - timedelta(minutes=minutes), "on" if binary else None)
@@ -366,7 +593,9 @@ def sentence(described: Mapping[str, Any], spec: Mapping[str, Any]) -> str:
         return f"{name}: {state or 'unknown'}."
     unit = described.get("unit")
     parts: list[str] = []
-    if "in_state" in described:
+    if "when" in described:
+        head = f"{name}: {described['when']}"
+    elif "in_state" in described:
         head = f"{name}: {described['in_state']}"
     else:
         head = f"{name}: {state}{' ' + unit if unit else ''}"
@@ -390,7 +619,10 @@ def sentence(described: Mapping[str, Any], spec: Mapping[str, Any]) -> str:
         times := described.get(f"changes_{span_key(minutes)}")
     ):
         parts.append(f"{times[0].upper()}{times[1:]} in {last(minutes)}.")
-    if len(parts) == 1 and "in_state" not in described and "level" not in described:
+    for attribute, value in (described.get("attributes") or {}).items():
+        label = attribute.replace("_", " ")
+        parts.append(f"{label[0].upper()}{label[1:]}: {value}.")
+    if len(parts) == 1 and not any(key in described for key in ("in_state", "level", "when")):
         ago = described.get("changed_minutes_ago")
         if ago is not None:
             parts.append(f"Last changed {duration(ago)} ago.")

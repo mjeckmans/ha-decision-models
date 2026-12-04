@@ -22,7 +22,6 @@ Actions:
   state of some entities.
 - `decision_models.extract`: typed values (text, number, date, duration,
   list, estimate...) pulled out of a piece of text.
-
 - `decision_models.test`: runs made-up cases through your questions and
   says which answers came out as expected.
 
@@ -32,19 +31,33 @@ The models do not reason, so the integration can work out **facts** about an
 entity before asking: which band a reading falls in, how it changed over a
 window, how long a door has been open. See "Facts".
 
-Some things it suits: deciding whether an alert is worth sending now or can
-wait, whether it is a good moment to air a room given the air inside and the
-weather outside, which of several topics deserve a mention in a morning
-summary, or pulling an order number and a date out of a message.
+Some things it suits, with the kind of answer each takes:
+
+| Question | Answer | What the model reads |
+|---|---|---|
+| Does this room need airing? | yes or no | CO2 with its band and trend, the time of day |
+| Has the front door been left open by mistake? | yes or no | how long it has been open, who is home, motion in the hall |
+| What should happen with the laundry? | a choice: hang out, wait, later | the washer's power with a band, its door, who is home |
+| Which lighting fits the living room now? | a choice: bright, cosy, film, off | the player, the sun, motion |
+| What happens to this alert? | a choice: now, hold, drop | the message, quiet hours, who is home |
+| How urgent is watering the plants? | a score: not needed, in the next days, today | soil moisture with band and trend, the weather |
+| How soon does this battery need replacing? | a score on four levels | its level and how fast it sinks |
+
+Nothing in the integration is specific to one of these. The same facts,
+clear cases, change detection, blueprints and decision entities work for
+all three kinds of answer. Also: pulling an order number and a date out of a
+message (`extract`).
 
 This is an unofficial integration and is not affiliated with Cloudflare or
 any other provider.
 
-**Status:** early (0.4). The Cloudflare provider runs daily against the real
-service. The System One provider has been run against a local Clef-flash
-(the MLX build, behind a small server) as well as a stand-in. Decision
-entities and the alert-triage blueprint are new in 0.4 and have so far only
-run against a stand-in.
+**Status:** early (0.5). The Cloudflare provider runs daily against the real
+service, yes or no, choices and scores (a score comes back with its
+distribution there). The System One provider has been run against a local Clef-flash
+(the MLX build, behind a small server) as well as a stand-in. The
+blueprints and the Decide action are covered by tests with use cases
+from laundry to lighting, for yes or no, choices and scores; a set of such
+made-up cases was also put to a real Clef-flash (26 of 29 as expected).
 
 ## What leaves your home
 
@@ -52,7 +65,13 @@ Only what you put in a call: the entities you name (each must be on the
 allow-list in the integration's options), any context you add, and your
 questions, to the provider you chose (a local server keeps it at home). For
 an entity that is its name, area, state, unit and the minutes since it last
-changed. Nothing is sent on its own; there is no polling.
+changed, plus the facts you asked for about it: its band, how it changed,
+the attributes you named (see "Facts"). The history itself is never sent.
+
+A call goes out when an automation calls an action and when a decision
+entity you made sees its facts change. Nothing else is sent, apart from one
+fixed test sentence when the integration starts (see "How data is
+updated").
 
 The allow-list covers the entities you name. Text you write into `context`
 is sent as it is, including anything a template in it reads from other
@@ -89,8 +108,7 @@ Needs Home Assistant 2026.10 or later.
 
 ![The options, with the list of entities that may be sent](docs/options.png)
 
-Options: the default decision model, calls allowed per day, how long to wait
-for an answer, and the "uncertain band".
+The other options are listed under "Options" below.
 
 ## Decide
 
@@ -137,13 +155,24 @@ label: bedroom_air
 latency_ms: 61
 input_tokens: 148
 answers:
-  notify: { type: noul, probability: 0.93, yes: true, uncertain: false }
-  urgency: { type: score, score: 1.8, confidence: 0.8, ... }
+  notify: { type: noul, probability: 0.93, yes: true, certainty: 0.93, uncertain: false }
+  urgency: { type: score, score: 1.8, level: 2, level_name: Now, certainty: 0.8, ... }
 ```
+
+Every answer, whatever its kind, also carries `certainty`: the probability
+of the verdict itself. For yes or no that is the probability of the side it
+came down on, for a choice that of the chosen option, for a score that of
+the level the score rounds to. A score also comes with `level` (the whole
+level, from 0) and `level_name` (that level's text), so nothing that acts on
+it has to round. A score is an average: 1.0 can mean "surely level 1" or
+"half level 0, half level 2". The certainty tells the two apart when the
+provider sends the score's distribution; without one it is left out.
 
 `uncertain` is true when a yes/no probability is within the uncertain band of
 0.5 (default 0.15, so between 0.35 and 0.65), or when the top option of a
-choice has less than 0.5 plus the band. The models have no "I don't know"
+choice, or the level a score rounds to, has less than 0.5 plus the band.
+With four or more options that is strict; compare `certainty` with a
+threshold of your own there. The models have no "I don't know"
 answer, so treat uncertain answers as no answer. The flag is worked out by this
 integration from the probabilities; the model itself does not report doubt.
 
@@ -171,8 +200,8 @@ cannot do arithmetic, compare two readings over time or follow a chain of
 "if this, then that". What you send decides how good the answer is.
 
 - **Send facts, worked out beforehand.** Anything that can be computed
-  belongs in a fact (see "Facts") or a template, not in the question: the change over the last half
-  hour ("CO2 trend: +120 ppm in 30 minutes, rising quickly"), a reading set
+  belongs in a fact (see "Facts") or a template, not in the question: the
+  change over the last half hour ("CO2 trend: +120 ppm in 30 minutes, rising quickly"), a reading set
   against its limits ("CO2 level: stale, 1000 to 1400 ppm"), the part of the
   day ("It is 03:10, night: the people are asleep"). The model is good at
   weighing such facts together and poor at deriving them from raw numbers.
@@ -185,9 +214,10 @@ cannot do arithmetic, compare two readings over time or follow a chain of
   conditions outdoors allow opening a window now?" each get a clean answer.
   "What is the best advice?" mixes the two and gets a muddled one. Give the
   options of a choice descriptions that do not overlap.
-- **Keep rules in the automation.** A rule that always holds (never at night,
-  never while nobody is home) is a condition, not a question. Combine several
-  answers in a template too; do not multiply their probabilities.
+- **Keep rules out of the question.** A rule that always holds (never at
+  night, never while nobody is home) is a clear case (see "Clear cases by
+  rule") or a condition in your automation, not something to ask. Combine
+  several answers in a template too; do not multiply their probabilities.
 - **Avoid negated questions.** "Is it not too late to..." is answered less
   reliably than the plain form.
 - **Look at the shape of a score.** A score is the average of its levels,
@@ -235,22 +265,56 @@ Outdoor temperature: 4.3 °C. Last changed 12 minutes ago.
 
 | Fact | For | What is sent |
 |---|---|---|
-| `bands` | numbers | The band the reading is in, with its limits. Names with their upper limit; the highest one has `null`. They are ordered by their limits, however they are written. |
+| `bands` | numbers | The band the reading is in, with its limits. Names with their upper limit; the highest one has `null`. They are ordered by their limits, however they are written. Rows as a form gives them work too: `[{name: fresh, up_to: 800}, {name: stale}]`. |
 | `change` | numbers | The difference against the reading that many minutes ago, for up to three windows. |
 | `quickly` | numbers | With it, the changes get a word: rising or falling quickly (at least this much over the shortest window), slowly, or steady. Without it only "rising", "falling" or "unchanged": what counts as quick differs per sensor and is yours to say. |
+| `step` | numbers | Nothing is sent for it. It says how far the reading must move before the model is asked again (see "Asking only when something changed"). |
 | `low_high` | numbers | Lowest and highest reading in that many minutes. |
 | `in_state` | anything | How long the entity has been in its state. On/off sensors read as their kind: a door is "open", a lock "unlocked". |
+| `attributes` | anything | Up to six attributes to send along, by name: `[current_temperature, hvac_action]` for a thermostat, `[media_content_type]` for a player, `[message, start_time]` for a calendar. Only the ones you name leave your home. |
 | `changes` | anything | How often it changed in that many minutes; for on/off sensors, how often it came on. |
+| `attribute` | an attribute | The row reads this attribute in place of the state, so it can have `bands`, `change`, `quickly`, `step` and `low_high` of its own. `unit` gives it a unit. See below. |
+
+An attribute that is a reading in its own right, such as a thermostat's
+current temperature, gets a row of its own next to the entity's:
+
+```yaml
+entities:
+  - entity: climate.living_room
+    attributes: [hvac_action]
+  - entity: climate.living_room
+    attribute: current_temperature
+    unit: "°C"
+    bands: {cold: 18, comfortable: 23, warm: null}
+    change: [60]
+    quickly: 1
+```
+
+```text
+Thermostat: heat. Hvac action: heating.
+Thermostat current temperature: 17.5 °C, cold (below 18 °C). Change: -1.5 °C
+in the last hour: falling quickly.
+```
+
+How long an attribute has had its value is not known to Home Assistant, so
+`in_state` does not apply to such a row. Bands stored with the entity in the
+options are for its state and are not used for it.
 
 Good to know:
 
+- **States are sent as words.** `not_home` reads "away", `armed_away`
+  "armed away", `below_horizon` "below horizon"; on/off sensors read as
+  their kind (open, motion, charging, update available).
+- **A timestamp or a date is sent as how far off it is**: "in 2 hours 15
+  minutes (today 19:45)", "1 day 2 hours ago (yesterday 15:30)". That goes
+  for any sensor with the device class timestamp or date, without asking.
 - **Facts only.** Nothing here says what follows from a fact. That is the
   question's job.
 - **A window can reach back 7 days at most.** A fact whose window the history
   does not reach is left out, never guessed. The history itself is never
   sent, only the summary you asked for.
 - **Bands can be stored with the entity** in the integration's options
-  ("What readings mean"), together with `quickly`. They then apply wherever
+  ("What readings mean"), together with `quickly` and `step`. They then apply wherever
   the entity is sent, and a call can still give its own.
 - **Named periods** (also in the options) are sent while they apply, for
   example `quiet hours (23:00 to 07:00)`. A clock time alone does not tell a
@@ -281,8 +345,9 @@ writing a decision.
 
 They help a model weigh several things together. They do not turn a rule into
 a judgement: "has the door been open for more than ten minutes?" is a
-condition in your automation, and a model answers it worse than the condition
-does. Let conditions decide the clear cases and ask the model about the rest.
+condition, and a model answers it worse than the condition does. Let rules
+decide the clear cases (see "Clear cases by rule") and ask the model about
+the rest.
 
 ## Asking only when something changed
 
@@ -320,14 +385,16 @@ sent, but nothing a model could weigh. So a change is one of these:
 | A trend word | it differs, and `quickly` is given (without it the word is only a direction, which flips with every small move) |
 | Any other state (open, closed, on, home, unavailable) | it differs |
 | `changes` | the count differs |
+| `in_state`, a timestamp or a date | how long, or how far off, passes into another bracket: under 5 minutes, to 15 minutes, to 1 hour, to 3 hours, to 12 hours, to a day, then per day. A door open for 4 minutes and one open for 3 hours are different facts; one open for 61 and for 62 minutes are not. |
+| An attribute you send along (`attributes`) | its words differ. A number among them is not watched. |
+| An attribute read as the reading (`attribute`) | as for any number: another band, a move by its step, another trend word |
 | Named periods | another period is active |
 | Context, questions, model, the list of entities | they differ at all |
 
-The time that goes along with every call does not count, and neither do
-"lowest and highest" or how long something has been in its state. If you
-build a context from templates, keep numbers that jitter out of it, or
-every call counts as changed; put them in as entities with bands or a
-step.
+The time that goes along with every call does not count, and neither does
+"lowest and highest". If you build a context from templates, keep numbers
+that jitter out of it, or every call counts as changed; put them in as
+entities with bands or a step.
 
 When nothing changed the action returns the last answer with
 `skipped: true` and `asked_at`. Nothing is sent, nothing is counted against
@@ -392,34 +459,58 @@ where the trend and the rest of the facts matter.
 |---|---|
 | `entity` with `band` | the reading is in that band (or one of a list); the entity needs `bands` |
 | `entity` with `above` / `below` | the reading is above or below the number |
-| `entity` with `state` | the state is that word ("open", "home"), as the facts spell it |
+| `entity` with `state` | the state is that word ("open", "home", "armed away"); `armed_away` as Home Assistant stores it works too |
+| `entity` with `for_at_least` | it has been in its state for at least that many minutes; with `state: open` and `for_at_least: 30`, a door open for half an hour |
 | `entity` with `trend` | the trend word is that ("falling quickly"); needs `change` and `quickly` |
+| `entity` with `attribute` | the condition is about that attribute, not the state. With a row that reads the attribute as the reading, `band`, `above`, `below`, `state` and `trend` all work. With the attribute only sent along (`attributes`), `state`, `above` and `below` do. |
 | `period` | that named period of the day is active |
 
 `answers` gives a yes/no question `yes` or `no`, a choice question one of
-its options, a score question a whole number. The first rule that holds
+its options, a score question a level by its number or its text. A rule for a call with one
+question can say `answer: no` instead of naming the question. Several
+bands, states, trends or periods can also be one text with "or" between
+them (`band: fresh or acceptable`). The first rule that holds
 answers a question; later rules can answer others. A reading that is
 missing settles nothing.
 
 An answer from a rule looks like the model's, with `by_rule` naming the
-rule and a probability of 1 or 0, and the response says `decided_by`:
+rule and a certainty of 1, and the response says `decided_by`:
 `rules`, `model`, or `model and rules`. When rules answer everything,
 nothing is sent and nothing is counted. A rule that names an entity,
-band, question or option the call does not have is refused with the reason.
+attribute, band, question or option the call does not have is refused with
+the reason.
 
 ## Blueprints
 
-Three ready-made automations. Import them under Settings, Automations &
+The blueprints' forms work the same way as a decision's: facts, periods of
+the day and settings are grouped in sections, entities and periods are
+filled in row by row, and so are clear cases and further questions. No
+box in these forms is written as YAML.
+
+An automation made from a blueprint of version 0.4 keeps running as it is.
+Opened in the new form, three things show wrongly until you fill them in
+again: a clear case made before shows no answer chosen, a number under "Ask
+again after" (it meant minutes, and still does) is shown as if it were
+seconds, and questions written under "More questions" show as one empty
+row.
+
+![A blueprint's form](docs/blueprint.png)
+
+Four ready-made automations. Import them under Settings, Automations &
 scenes, Blueprints, Import blueprint, with these addresses:
 
 - **Shadow trial**
   `https://github.com/mjeckmans/ha-decision-models/blob/main/blueprints/automation/decision_models/shadow_trial.yaml`
-  Asks a yes/no question whenever the watched entities change, and compares
-  the answer with a reference entity you already trust: an existing rule, a
-  switch someone operates, what really happened. It acts on nothing. Every
-  comparison fires the event `decision_models_shadow` (label, agree, model,
-  reference, probability, by_rule), disagreements are written to the
-  logbook, and two optional counter helpers keep score.
+  Asks a question whenever the watched entities change, and compares the
+  answer with a reference entity you already trust: an existing rule, a
+  switch or a dropdown someone operates, what really happened. The answer
+  can be yes or no (the reference is on or off), a choice (the reference's
+  state is the option's name) or a score (its state is the level's number
+  or text). It acts on nothing. Every comparison fires the event
+  `decision_models_shadow` (label, agree, model, reference, certainty,
+  probability, by_rule; model and reference are words: yes or no, the
+  option, the level), disagreements are written to the logbook, and two
+  optional counter helpers keep score.
 - **Ask, then act, with a fallback**
   `https://github.com/mjeckmans/ha-decision-models/blob/main/blueprints/automation/decision_models/ask_then_act.yaml`
   Runs your actions for a clear yes (probability at least the threshold) or
@@ -427,23 +518,38 @@ scenes, Blueprints, Import blueprint, with these addresses:
   answer is in between, the fallback you chose applies: nothing, as for
   yes, or as for no. Raise the threshold when a wrong action costs more.
 
+- **Choose or score, then act**
+  `https://github.com/mjeckmans/ha-decision-models/blob/main/blueprints/automation/decision_models/pick_then_act.yaml`
+  For answers that are more than yes or no: one of several options you
+  describe, or a level on a scale. Your actions run once per new answer
+  and get it as variables (`choice`, or `level`, `level_name` and `score`;
+  `certainty` in percent; `by_rule`), so a Choose action can do something
+  different per option. The chosen option, or the level the score rounds
+  to, needs the probability you set (50 % by default: among three or four
+  options probabilities are lower than for a yes). Otherwise, and when the
+  call fails, nothing happens, or the option you named as fallback is
+  acted on. A score from a server that sends no probabilities with it is
+  acted on as it is.
+
+  ![The form for a choice](docs/blueprint-choice.png)
+
 - **Alert triage**
   `https://github.com/mjeckmans/ha-decision-models/blob/main/blueprints/automation/decision_models/alert_triage.yaml`
   For a notification that is about to go out: tell now, hold until a time
   you choose, or drop. You give the trigger, the message and what "deliver"
   means (usually a notify action; the text is `{{ message }}`). Fixed rules
-  such as quiet hours go in "Clear cases" (the question is named `what`,
-  its options `now`, `hold` and `drop`) and are applied without the model.
+  such as quiet hours go in "Clear cases" (pick tell now, hold or drop as
+  the answer) and are applied without the model.
   Holding or dropping needs the model to be sure enough; when it is not, or
   the call fails, the message is delivered. The message text is sent to
   your provider. A held message waits inside the automation and is lost if
   Home Assistant restarts before the time.
 
-The first two take the entities with their facts and optional rules as
-YAML, ask only when what the facts say has changed, and so act or compare
+The first three take the entities with their facts and optional clear
+cases, ask only when what the facts say has changed, and so act or compare
 once per new answer, not on every reading. They also look every quarter of
 an hour, so a new period of the day takes effect while the entities are
-quiet. All three take named periods of the day. The shadow trial can ask
+quiet. All four take named periods of the day. The shadow trial can ask
 more questions in the same call ("More questions"); their answers are in
 the result event next to `answer`, and are not compared. Run a decision as
 a shadow trial before you let it act.
@@ -457,19 +563,54 @@ decision" on a provider:
 
 ![Decisions listed under their provider](docs/decisions.png)
 
-![The form of a decision](docs/decision-form.png)
+The dialog has three steps. Nothing is sent or saved before the last one.
 
-Home Assistant shows stored settings with their names in alphabetical
-order, as the bands above; what counts is each band's limit.
+1. **The question.** A name, the kind of answer and the question. Yes or no
+   gives a binary sensor and a second sensor with the probability in
+   percent, for graphs. A choice gives a sensor with the chosen option. A
+   score gives a sensor with a number.
 
-- **Kind of answer.** Yes/no gives a binary sensor and a second sensor with
-  the probability in percent, for graphs. A choice gives a sensor showing
-  the chosen option. A score gives a number from 0 up.
-- **Question** and, for a choice or score, its options or levels.
-- **Facts**: the entities to send, written as for the Decide action (with
-  bands, change, quickly, step). They must be on the provider's allow-list.
-- **Background**, **Clear cases** and **Periods of the day**, as for the
-  action. In rules the question is named `answer`.
+   ![Step 1: the question](docs/decision-question.png)
+
+2. **Answers and facts.** Only the fields that fit the kind of answer are
+   shown: options for a choice (a name and what it means), levels for a
+   score (lowest first), the two thresholds for yes or no, the lead another
+   option needs for a choice.
+
+   ![Step 2: answers and facts](docs/decision-form.png)
+
+   - **Facts**: one row per entity to send, picked from the entities that
+     may be sent. Each row is a small form: the entity, its bands as rows of
+     a name and an upper limit, the windows to report change over, what
+     counts as quick, the step, attributes to send along. A second row for
+     the same entity can read one of its attributes in place of the state.
+     Also the background text.
+
+     ![One entity with its facts](docs/decision-entity.png)
+
+   - **Periods of the day** as rows with a name and two times, and **Clear
+     cases** as rows too: a name, one or more conditions that must all be
+     true (an entity, or one of its attributes, with its band, a value
+     above or below, a state, how long it has been in it, or a trend; or a
+     period of the day), and the answer that then stands.
+     Several bands, states or periods in one condition are written with
+     "or" between them, for example: fresh or acceptable.
+
+     ![A clear case](docs/decision-clear-case.png)
+   - **Thresholds and timing**, folded away: "Yes from" and "No up to" in
+     percent (for a choice: "Change to another option when it leads by"),
+     when to ask again, the shortest time between calls, and what
+     to show when a call fails.
+
+3. **Check.** The dialog shows the question, the kind of answer and the
+   sentences the model would read right now, and says whether a clear case
+   would answer. Save, or go back and change with everything kept as you
+   filled it in.
+
+   ![Step 3: check before saving](docs/decision-check.png)
+
+If no entities may be sent yet, the dialog says so and points to the
+provider's settings.
 
 The model is asked when what the facts say has changed, exactly as with
 "Asking only when something changed": another band, a number moved by its
@@ -481,11 +622,16 @@ when the last answer is older than "Ask again after" (a day by default),
 and never more often than "Shortest time between calls". The action
 `homeassistant.update_entity` asks at once.
 
-For yes/no the binary sensor turns on at "Yes from" (0.65) and off at "No
-up to" (0.35) and stays as it was in between, so it does not flip with
-every small move. The attributes show the probability or probabilities,
-whether the answer was uncertain, whether a rule or the model decided,
-when it was asked, and the model.
+For yes/no the binary sensor turns on at "Yes from" (65 %) and off at "No
+up to" (35 %) and stays as it was in between, so it does not flip with
+every small move. A choice is held steady in a similar way: the sensor
+keeps its option until another one leads it by 10 points (your setting; 0
+follows every answer), so two options the model rates almost alike do not
+swap on every call. A clear case always switches it, and `latest_choice`
+in the attributes says what the last answer picked. The attributes also
+show the probability or probabilities, the certainty, a score's level,
+whether the answer was uncertain, whether a rule or the model decided, when
+it was asked, and the model.
 
 A new decision starts as a **trial**: its entities carry "(trial)" in their
 names and `trial: true` in their attributes, so nobody builds on them by
@@ -585,25 +731,29 @@ provider does not have, no provider set up.
 ## Trying a decision before trusting it
 
 Call the action, do not act on the answer, and compare it with what your
-existing rule did. Every call fires a `decision_models_result` event, which
+existing rule did. The shadow trial blueprint does exactly that. Every call fires a `decision_models_result` event, which
 you can log or count. Home Assistant's recorder keeps events, so the event
 carries only what was decided: the label, the model, whether it worked and a
 decision's answers. It never carries the state that was sent, the reason a
 call was asked again (that names readings), or what an extraction read from
 a text; for an extraction only the names of the fields go along. The full
-answer is in the action's own response. The sensor "Calls today" shows how many calls were made.
+answer is in the action's own response. The sensor "Calls today" shows how
+many calls were made.
 
 ## Options
 
 | Option | Default | Meaning |
 |---|---|---|
 | Entities that may be sent | none | The allow-list. A call naming any other entity is refused. |
-| Decision model | `clef-flash` on Cloudflare, otherwise the model given at setup | Used by `decide` unless a call names another. |
-| Calls allowed per day | 500 | Further calls that day fail with `daily_limit`. Counted per provider, reset at midnight. |
+| Model | `clef-flash` on Cloudflare, otherwise the model given at setup | Used unless a decision or a call names another. |
+| Readings | none | One row per entity: its bands, what counts as a quick change, and the step (see "Facts"). They apply wherever the entity is sent. |
+| Periods of the day | none | Rows with a name and two times, for example quiet hours from 23:00 to 07:00. Sent to the model while they apply. |
+| Calls per day | 500 | More calls that day fail with `daily_limit`. Counted per provider, reset at midnight. |
 | Wait for an answer | 10 s | A slower call counts as failed. |
-| Uncertain band | 0.15 | How close to 0.5 a probability must be to count as uncertain. |
-| What readings mean | none | Per entity, its bands and what counts as a quick change (see "Facts"). Written as YAML. |
-| Named periods of the day | none | Stretches of the day sent to the model while they apply. Written as YAML: `[{name: quiet hours, from: "23:00", to: "07:00"}]`. |
+| Uncertain around 50 % | 15 % | A yes or no this close to 50 % is marked as uncertain (35 % to 65 %). |
+
+Readings and periods are under "What readings mean"; the last three are
+under "Limits", folded away.
 
 To replace a token later, or change a server's address or model, use
 Reconfigure on the integration. If the provider rejects the token, Home
@@ -642,11 +792,14 @@ the API token at the provider if nothing else uses it.
 
 No images or PDFs. A decision entity asks one question; hard conditions
 ("do not ask at all while ...") and a fallback entity are not built, use
-rules and periods for now. Facts reach back 7 days at most and
-cover numbers, states and named periods; not yet calendars or dates ("in two
-days"), which still need a template. Google's and OpenAI's own decision
-APIs are not supported yet (they are not System One servers). Extraction works
-with Cloudflare only. English texts only. See also "Status" at the top.
+rules and periods for now. Facts reach back 7 days at most and cover
+numbers, states, timestamps, attributes and named periods. How long an
+attribute has had its value is not known, so `in_state` and `for_at_least`
+are for states only. What was last asked is kept in memory, so the first
+call after a restart always asks. A message the alert triage holds is lost
+on a restart. Google's and OpenAI's own decision APIs are not supported yet
+(they are not System One servers). Extraction works with Cloudflare only.
+English texts only. See also "Status" at the top.
 
 ## Development
 

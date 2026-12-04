@@ -72,22 +72,63 @@ async def test_the_same_account_cannot_be_added_twice(hass, entry):
     assert result["reason"] == "already_configured"
 
 
+def options_form(**readings):
+    return {
+        CONF_ALLOWED_ENTITIES: ["sensor.co2", "sensor.humidity"],
+        "model": "clef",
+        "readings": readings,
+        "limits": {"daily_limit": 50, "timeout": 5, "uncertain_band": 20},
+    }
+
+
 async def test_options_store_the_allow_list(hass, entry):
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            CONF_ALLOWED_ENTITIES: ["sensor.co2", "sensor.humidity"],
-            "model": "clef",
-            "daily_limit": 50,
-            "timeout": 5,
-            "uncertain_band": 0.2,
-        },
-    )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], options_form())
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_ALLOWED_ENTITIES] == ["sensor.co2", "sensor.humidity"]
     assert entry.options["model"] == "clef"
+    # Shown in percent, stored as a fraction; the sections are not stored.
+    assert entry.options["uncertain_band"] == 0.2
+    assert entry.options["daily_limit"] == 50
+    assert "limits" not in entry.options
+
+
+async def test_options_take_readings_and_periods_as_rows(hass, entry):
+    rows = [
+        {
+            "entity": "sensor.co2",
+            "bands": [{"name": "fresh", "up_to": 800}, {"name": "stale"}],
+            "step": 50,
+        }
+    ]
+    periods = [{"name": "night", "from": "23:00:00", "to": "07:00:00"}]
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], options_form(entity_facts=rows, periods=periods)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    stored = entry.options["entity_facts"]["sensor.co2"]
+    assert stored["step"] == 50
+    assert list(stored["bands"]) == ["fresh", "stale"]
+    assert entry.options["periods"][0]["name"] == "night"
+    # Opening the settings again shows the same rows.
+    from custom_components.decision_models.config_flow import _options_to_form
+
+    shown = _options_to_form(entry.options)
+    assert shown["readings"]["entity_facts"][0]["entity"] == "sensor.co2"
+    assert shown["readings"]["entity_facts"][0]["bands"][0] == {"name": "fresh", "up_to": 800}
+    assert shown["limits"]["uncertain_band"] == 20
+
+
+async def test_options_refuse_a_reading_for_an_entity_that_may_not_be_sent(hass, entry):
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], options_form(entity_facts=[{"entity": "sensor.secret", "step": 1}])
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "facts_entity_not_allowed"}
+    assert result["description_placeholders"]["problem"] == "sensor.secret"
 
 
 async def test_reauthentication_replaces_the_token(hass, entry, aioclient_mock):
