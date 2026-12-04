@@ -135,7 +135,8 @@ answers:
 `uncertain` is true when a yes/no probability is within the uncertain band of
 0.5 (default 0.15, so between 0.35 and 0.65), or when the top option of a
 choice has less than 0.5 plus the band. The models have no "I don't know"
-answer, so treat uncertain answers as no answer.
+answer, so treat uncertain answers as no answer. The flag is worked out by this
+integration from the probabilities; the model itself does not report doubt.
 
 With more than one provider set up, name the one to ask with
 `config_entry_id` ("Provider" in the action's form). `model` overrides the
@@ -152,6 +153,70 @@ A local server needs no key, and nothing leaves the house. Things to know:
   into memory first. Raise "Wait for an answer" in the options (up to 300 s).
 - Home Assistant is told the model's name at setup; use Reconfigure to change
   the address, model or key.
+
+## Getting good answers
+
+These models do not reason. They read the input once and score the allowed
+answers; nothing is written down in between, so there is no working out. They
+cannot do arithmetic, compare two readings over time or follow a chain of
+"if this, then that". What you send decides how good the answer is.
+
+- **Send facts, worked out beforehand.** Anything that can be computed
+  belongs in a template, not in the question: the change over the last half
+  hour ("CO2 trend: +120 ppm in 30 minutes, rising quickly"), a reading set
+  against its limits ("CO2 level: stale, 1000 to 1400 ppm"), the part of the
+  day ("It is 03:10, night: the people are asleep"). The model is good at
+  weighing such facts together and poor at deriving them from raw numbers.
+- **Do not write the conclusion into the context.** A sentence such as "so
+  now is not a good moment" is simply repeated back with a high probability.
+  The answer then shows your wording, not the model's view. Background
+  knowledge and house rules ("nobody is woken at night for stale air") are
+  fine; verdicts about the present case are not.
+- **Ask narrow questions.** "Does the air need exchanging?" and "Do the
+  conditions outdoors allow opening a window now?" each get a clean answer.
+  "What is the best advice?" mixes the two and gets a muddled one. Give the
+  options of a choice descriptions that do not overlap.
+- **Keep rules in the automation.** A rule that always holds (never at night,
+  never while nobody is home) is a condition, not a question. Combine several
+  answers in a template too; do not multiply their probabilities.
+- **Avoid negated questions.** "Is it not too late to..." is answered less
+  reliably than the plain form.
+- **Look at the shape of a score.** A score is the average of its levels,
+  weighted by probability. 1.0 on a scale of 0 to 2 can mean "surely the
+  middle" or "half lowest, half highest"; `probabilities` tells them apart.
+- **Expect the wording to matter.** Rewording a question can move a
+  probability by ten to twenty points. Change one thing at a time, and try a
+  new wording on made-up cases with a `label` of its own before relying on it.
+- **A probability is not a promise.** The numbers are only meaningful over
+  many calls, and the models stay confident on questions the input cannot
+  answer. Compare the answers with what really happened before acting on
+  them (see "Trying a decision before trusting it").
+
+An example of the first three points:
+
+```yaml
+- action: decision_models.decide
+  data:
+    label: bedroom_air
+    entities: [sensor.bedroom_co2]
+    context: >-
+      A bedroom. It is {{ now().strftime('%H:%M') }},
+      {{ 'night: the people are asleep' if now().hour >= 23 or now().hour < 7
+         else 'daytime: the people are awake' }}.
+      {% set c = states('sensor.bedroom_co2') | float(0) %}
+      CO2 level: {{ 'fresh' if c < 800 else 'acceptable' if c < 1000
+                    else 'stale' if c < 1400 else 'very stale' }}.
+      {% set d = states('sensor.bedroom_co2_change_30_min') | float(0) %}
+      CO2 trend: {{ '%+d' | format(d | int) }} ppm in 30 minutes,
+      {{ 'falling quickly' if d <= -100 else 'rising quickly' if d >= 100
+         else 'steady' }}.
+    questions:
+      needs_air: "Does the air in this bedroom need to be exchanged by airing?"
+  response_variable: air
+```
+
+The change over 30 minutes comes from Home Assistant's own Statistics helper
+(characteristic "change", with a maximum age).
 
 ## Extract
 
@@ -171,9 +236,10 @@ Extraction needs Cloudflare Workers AI; the System One API has no extraction.
 Returns `values` (name to value, `null` when the text does not say) and the
 model's full `answers` with confidences.
 
-Known problem: with `reference_date` set, relative dates such as "tomorrow"
-have come back as the reference date itself. Written-out dates are read
-correctly. Do not rely on relative dates until this is understood.
+`reference_date` only anchors dates that are written without a year
+("3 March"). It does not turn "tomorrow" or "next Friday" into a date: such
+words have come back as the reference date itself. Work relative dates out in
+a template, or ask for the words as text and convert them yourself.
 
 ## When a call fails
 
