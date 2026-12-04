@@ -53,3 +53,28 @@ TEST_QUESTIONS = {"on": {"type": "noul", "instructions": "Is the light on?"}}
 VALIDATE_TIMEOUT = 15
 # A local server may have to load the model into memory first.
 VALIDATE_TIMEOUT_LOCAL = 120
+
+# Decision entities: one decision is a subentry of its provider.
+SUBENTRY_DECISION = "decision"
+CONF_QUESTION = "question"
+CONF_QUESTION_TYPE = "question_type"
+CONF_CRITERIA = "criteria"
+CONF_ENTITIES = "entities"
+CONF_WATCH = "watch"
+CONF_CONTEXT = "context"
+CONF_RULES = "rules"
+CONF_ASK_AGAIN_AFTER = "ask_again_after"
+CONF_MIN_GAP = "min_gap"
+CONF_ON_ABOVE = "on_above"
+CONF_OFF_BELOW = "off_below"
+CONF_ON_FAILURE = "on_failure"
+CONF_TRIAL = "trial"
+TYPE_NOUL = "noul"
+TYPE_CHOICE = "choice"
+TYPE_SCORE = "score"
+ON_FAILURE_KEEP = "keep"
+ON_FAILURE_UNAVAILABLE = "unavailable"
+DEFAULT_ASK_AGAIN_AFTER = 1440
+DEFAULT_MIN_GAP = 60
+DEFAULT_ON_ABOVE = 0.65
+DEFAULT_OFF_BELOW = 0.35

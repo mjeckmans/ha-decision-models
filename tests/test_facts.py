@@ -49,7 +49,8 @@ def test_bands_work_without_a_unit_and_below_zero():
     "bands",
     [
         {"only": None},
-        {"a": 10, "b": 5, "c": None},
+        {"a": 10, "b": 10, "c": None},
+        {"a": 10, "b": None, "c": None},
         {"a": 10, "b": 20},
         {"a": "low", "b": None},
         {"a": True, "b": None},
@@ -59,6 +60,17 @@ def test_bands_work_without_a_unit_and_below_zero():
 def test_bands_that_make_no_sense_are_refused(bands):
     with pytest.raises(vol.Invalid):
         f.validate_bands(bands)
+
+
+def test_bands_are_ordered_by_their_limits_not_by_how_they_are_written():
+    """Stored settings come back with their names sorted."""
+    stored = {"acceptable": 1000, "fresh": 800, "stale": 1400, "very stale": None}
+    assert list(f.validate_bands(stored).items()) == [
+        ("fresh", 800.0),
+        ("acceptable", 1000.0),
+        ("stale", 1400.0),
+        ("very stale", None),
+    ]
 
 
 def test_change_over_windows_with_a_word_for_it():

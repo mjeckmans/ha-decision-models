@@ -1,0 +1,158 @@
+blueprint:
+  name: "Decision Models: alert triage"
+  description: >-
+    Decide what to do with a notification that is about to go out: tell now,
+    hold it until a time you choose, or drop it. You give the trigger, the
+    message, the facts the model may look at and what "deliver" means. Fixed
+    rules such as quiet hours go in "Clear cases" and are applied without
+    the model. When the call fails or the model is unsure, the message is
+    delivered: nothing is ever dropped silently. The message text is sent
+    to your provider together with the facts. A held message waits inside
+    this automation and is lost if Home Assistant restarts before the time.
+  domain: automation
+  author: Decision Models
+  homeassistant:
+    min_version: 2025.1.0
+  input:
+    alert:
+      name: When
+      description: What sets the alert off, as in any automation.
+      selector:
+        trigger:
+    message:
+      name: Message
+      description: The text of the alert. A template is allowed.
+      selector:
+        text:
+          multiline: true
+    deliver:
+      name: Deliver
+      description: >-
+        What to do to tell someone, usually a notify action. The text is
+        available as `{{ message }}`, and `{{ held }}` is true when it was
+        held back first.
+      selector:
+        action:
+    entities:
+      name: Entities to send
+      description: >-
+        The facts the model may weigh, as for the Decide action: plain ids,
+        or entries with facts such as bands, change and quickly. They must
+        be on the integration's allow-list. May be empty.
+      default: []
+      selector:
+        object:
+    context:
+      name: Background
+      description: Who lives here and what matters to them, in a few fixed sentences.
+      default: ""
+      selector:
+        text:
+          multiline: true
+    periods:
+      name: Periods of the day
+      description: >-
+        Optional named periods, as for the Decide action: a list of entries
+        with name, from and to. Empty uses the periods stored in the
+        integration's options.
+      default: []
+      selector:
+        object:
+    rules:
+      name: Clear cases
+      description: >-
+        Optional rules that decide without the model, as for the Decide
+        action. The question is named `what` and its options are `now`,
+        `hold` and `drop`, for example a period "quiet hours" with
+        `answers: {what: hold}`.
+      default: []
+      selector:
+        object:
+    hold_until:
+      name: Hold until
+      description: When a held message is delivered.
+      default: "07:30:00"
+      selector:
+        time:
+    sure_from:
+      name: How sure to hold or drop
+      description: >-
+        Holding or dropping needs at least this probability. Below it the
+        message is delivered now.
+      default: 60
+      selector:
+        number:
+          min: 50
+          max: 99
+          unit_of_measurement: "%"
+    label:
+      name: Label
+      description: A short name for this triage, used in result events and the logbook.
+      default: alert_triage
+      selector:
+        text:
+    provider:
+      name: Provider
+      description: Only needed when several providers are set up.
+      default: ""
+      selector:
+        config_entry:
+          integration: decision_models
+
+mode: parallel
+max: 10
+
+triggers: !input alert
+
+variables:
+  message: !input message
+  background: !input context
+  sure_from: !input sure_from
+  label: !input label
+
+actions:
+  - action: decision_models.decide
+    data:
+      label: !input label
+      config_entry_id: !input provider
+      on_error: return
+      entities: !input entities
+      periods: !input periods
+      rules: !input rules
+      context: "{{ background }} The alert that is about to be sent: {{ message }}"
+      questions:
+        what:
+          type: choice
+          instructions: What should happen with this alert?
+          criteria:
+            now: Someone should know right away.
+            hold: It matters, but it can wait until later.
+            drop: Nobody needs to be told about this.
+    response_variable: result
+  - variables:
+      answer: "{{ result.answers.what if result.ok and 'what' in result.answers else none }}"
+      # A rule's word stands; the model's must be sure enough.
+      what: >-
+        {% if answer is none %}now
+        {% elif answer.get('by_rule') %}{{ answer.choice }}
+        {% elif (answer.probabilities[answer.choice] * 100) >= sure_from %}{{ answer.choice }}
+        {% else %}now{% endif %}
+      held: "{{ what | trim == 'hold' }}"
+  - choose:
+      - conditions: "{{ what | trim == 'drop' }}"
+        sequence:
+          - action: logbook.log
+            data:
+              name: "Alert triage {{ label }}"
+              message: "dropped: {{ message }}"
+      - conditions: "{{ held }}"
+        sequence:
+          - action: logbook.log
+            data:
+              name: "Alert triage {{ label }}"
+              message: "held: {{ message }}"
+          - wait_for_trigger:
+              - trigger: time
+                at: !input hold_until
+          - sequence: !input deliver
+    default: !input deliver

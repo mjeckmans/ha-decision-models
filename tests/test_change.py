@@ -250,7 +250,9 @@ async def test_a_calls_own_periods_replace_the_stored_ones(hass, entry, aioclien
     assert (await call(hass, **base))["state"]["periods"] == ["stored (00:00 to 23:59)"]
     own = await call(hass, periods=[{"name": "mine", "from": "0:00", "to": "23:59"}], **base)
     assert own["state"]["periods"] == ["mine (00:00 to 23:59)"]
-    assert "periods" not in (await call(hass, periods=[], **base))["state"]
+    # An empty list is a blueprint's unset input: the stored periods apply.
+    unset = await call(hass, periods=[], **base)
+    assert unset["state"]["periods"] == ["stored (00:00 to 23:59)"]
 
 
 async def test_among_sentences_a_period_is_a_sentence(hass, entry, aioclient_mock):

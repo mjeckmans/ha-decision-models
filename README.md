@@ -40,9 +40,11 @@ summary, or pulling an order number and a date out of a message.
 This is an unofficial integration and is not affiliated with Cloudflare or
 any other provider.
 
-**Status:** early (0.3). The Cloudflare provider runs daily against the real
-service. The System One provider has so far only been tested against a
-stand-in built from the published API descriptions.
+**Status:** early (0.4). The Cloudflare provider runs daily against the real
+service. The System One provider has been run against a local Clef-flash
+(the MLX build, behind a small server) as well as a stand-in. Decision
+entities and the alert-triage blueprint are new in 0.4 and have so far only
+run against a stand-in.
 
 ## What leaves your home
 
@@ -407,7 +409,7 @@ band, question or option the call does not have is refused with the reason.
 
 ## Blueprints
 
-Two ready-made automations. Import them under Settings, Automations &
+Three ready-made automations. Import them under Settings, Automations &
 scenes, Blueprints, Import blueprint, with these addresses:
 
 - **Shadow trial**
@@ -425,10 +427,68 @@ scenes, Blueprints, Import blueprint, with these addresses:
   answer is in between, the fallback you chose applies: nothing, as for
   yes, or as for no. Raise the threshold when a wrong action costs more.
 
-Both take the entities with their facts and optional rules as YAML, ask
-only when what the facts say has changed, and so act or compare once per
-new answer, not on every reading. Run a decision as a shadow trial before
-you let it act.
+- **Alert triage**
+  `https://github.com/mjeckmans/ha-decision-models/blob/main/blueprints/automation/decision_models/alert_triage.yaml`
+  For a notification that is about to go out: tell now, hold until a time
+  you choose, or drop. You give the trigger, the message and what "deliver"
+  means (usually a notify action; the text is `{{ message }}`). Fixed rules
+  such as quiet hours go in "Clear cases" (the question is named `what`,
+  its options `now`, `hold` and `drop`) and are applied without the model.
+  Holding or dropping needs the model to be sure enough; when it is not, or
+  the call fails, the message is delivered. The message text is sent to
+  your provider. A held message waits inside the automation and is lost if
+  Home Assistant restarts before the time.
+
+The first two take the entities with their facts and optional rules as
+YAML, ask only when what the facts say has changed, and so act or compare
+once per new answer, not on every reading. They also look every quarter of
+an hour, so a new period of the day takes effect while the entities are
+quiet. All three take named periods of the day. The shadow trial can ask
+more questions in the same call ("More questions"); their answers are in
+the result event next to `answer`, and are not compared. Run a decision as
+a shadow trial before you let it act.
+
+## Decision entities
+
+A decision can also live as an entity that holds the model's answer and
+keeps it current, without an automation and a template sensor to catch the
+answer. Under Settings, Devices & services, Decision Models, choose "Add
+decision" on a provider:
+
+- **Kind of answer.** Yes/no gives a binary sensor and a second sensor with
+  the probability in percent, for graphs. A choice gives a sensor showing
+  the chosen option. A score gives a number from 0 up.
+- **Question** and, for a choice or score, its options or levels.
+- **Facts**: the entities to send, written as for the Decide action (with
+  bands, change, quickly, step). They must be on the provider's allow-list.
+- **Background**, **Clear cases** and **Periods of the day**, as for the
+  action. In rules the question is named `answer`.
+
+The model is asked when what the facts say has changed, exactly as with
+"Asking only when something changed": another band, a number moved by its
+step, another trend word or state, another period. The entity looks when
+one of its entities changes (or one listed under "Also look when these
+change") and every quarter of an hour; a look sends nothing unless
+something changed. It also asks once after Home Assistant starts, again
+when the last answer is older than "Ask again after" (a day by default),
+and never more often than "Shortest time between calls". The action
+`homeassistant.update_entity` asks at once.
+
+For yes/no the binary sensor turns on at "Yes from" (0.65) and off at "No
+up to" (0.35) and stays as it was in between, so it does not flip with
+every small move. The attributes show the probability or probabilities,
+whether the answer was uncertain, whether a rule or the model decided,
+when it was asked, and the model.
+
+A new decision starts as a **trial**: its entities carry "(trial)" in their
+names and `trial: true` in their attributes, so nobody builds on them by
+accident. Their entity ids do not change when you end the trial. When a
+call fails the last answer stays (or the entities show as unavailable, your
+choice) and the error is in the attributes.
+
+Each decision is its own device with its entities. Its calls count towards
+the provider's daily limit and fire `decision_models_result` events under
+the decision's name as label, like any other call.
 
 ## Test cases
 
@@ -545,7 +605,8 @@ Assistant asks for a new one by itself.
 ## How data is updated
 
 Nothing is fetched on a schedule. The provider is contacted when an automation
-calls an action, and once when the integration starts, with a fixed one-line
+calls an action, when a decision entity's facts say something new (see
+"Decision entities"), and once when the integration starts, with a fixed one-line
 test request that checks the login ("The light is on." and one question). The
 "Calls today" sensor counts action calls, not that test request.
 
@@ -572,7 +633,9 @@ the API token at the provider if nothing else uses it.
 
 ## Limits of this version
 
-No images or PDFs, no decision sensors. Facts reach back 7 days at most and
+No images or PDFs. A decision entity asks one question; hard conditions
+("do not ask at all while ...") and a fallback entity are not built, use
+rules and periods for now. Facts reach back 7 days at most and
 cover numbers, states and named periods; not yet calendars or dates ("in two
 days"), which still need a template. Google's and OpenAI's own decision
 APIs are not supported yet (they are not System One servers). Extraction works

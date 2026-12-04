@@ -31,11 +31,13 @@ from .const import (
     DEFAULT_DAILY_LIMIT,
     DOMAIN,
     SIGNAL_CALLS,
+    SUBENTRY_DECISION,
 )
+from .decision import Decision
 from .providers import Provider, ProviderAuthError, ProviderError, provider_from_config
 from .services import async_register_services
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 STORAGE_VERSION = 1
 
@@ -74,6 +76,10 @@ class CallCounter:
             self._day = today
             self._count = 0
 
+    async def async_save(self) -> None:
+        """Write the count now. The delayed save is lost when the entry is set up again."""
+        await self._store.async_save({"day": self._day.isoformat(), "count": self._count})
+
     async def async_remove(self) -> None:
         await self._store.async_remove()
 
@@ -87,6 +93,10 @@ class DecisionModelsData:
     # Per watched decision, what was last asked and answered. Kept in memory
     # only: after a restart the first call asks again.
     asked: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The decisions kept current for this provider, by subentry id.
+    decisions: dict[str, Decision] = field(default_factory=dict)
+    # What the decisions were set up from; a change of it reloads the entry.
+    decisions_from: dict[str, Any] = field(default_factory=dict)
 
     def daily_limit(self, entry: ConfigEntry) -> int:
         return int(entry.options.get(CONF_DAILY_LIMIT, DEFAULT_DAILY_LIMIT))
@@ -117,14 +127,45 @@ async def async_setup_entry(hass: HomeAssistant, entry: DecisionModelsConfigEntr
         ) from err
     counter = CallCounter(hass, entry.entry_id)
     await counter.async_load()
-    entry.runtime_data = DecisionModelsData(provider=provider, counter=counter)
+    data = DecisionModelsData(provider=provider, counter=counter)
+    # What was last asked outlives a reload (adding or changing a decision
+    # sets the entry up again), so a reload alone makes nobody ask again.
+    data.asked = hass.data.setdefault(DOMAIN, {}).setdefault(entry.entry_id, {})
+    data.decisions_from = _decisions_from(entry)
+    for subentry in entry.subentries.values():
+        if subentry.subentry_type == SUBENTRY_DECISION:
+            data.decisions[subentry.subentry_id] = Decision(hass, entry, subentry)
+    entry.runtime_data = data
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    for decision in data.decisions.values():
+        decision.async_start()
+    entry.async_on_unload(entry.add_update_listener(_async_updated))
     return True
 
 
+def _decisions_from(entry: ConfigEntry) -> dict[str, Any]:
+    return {
+        subentry_id: (subentry.title, dict(subentry.data))
+        for subentry_id, subentry in entry.subentries.items()
+    }
+
+
+async def _async_updated(hass: HomeAssistant, entry: DecisionModelsConfigEntry) -> None:
+    """A decision was added, changed or removed: set the entry up again.
+
+    Options are read where they are used and need no reload.
+    """
+    if _decisions_from(entry) != entry.runtime_data.decisions_from:
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: DecisionModelsConfigEntry) -> bool:
+    for decision in entry.runtime_data.decisions.values():
+        decision.async_stop()
+    await entry.runtime_data.counter.async_save()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     await Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()

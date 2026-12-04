@@ -41,10 +41,30 @@ blueprint:
       selector:
         text:
           multiline: true
+    periods:
+      name: Periods of the day
+      description: >-
+        Optional named periods for this decision, as for the Decide action:
+        a list of entries with name, from and to. The one that applies is
+        sent as a fact, and rules can turn on it. Empty uses the periods
+        stored in the integration's options.
+      default: []
+      selector:
+        object:
     rules:
       name: Clear cases
       description: Optional rules that answer without the model, as for the Decide action. Their answer is named `answer`.
       default: []
+      selector:
+        object:
+    more_questions:
+      name: More questions
+      description: >-
+        Optional further questions asked in the same call, as for the Decide
+        action (a name and a yes/no question, or a choice or score). They are
+        not compared with anything; their answers are in the
+        `decision_models_result` event under their names, next to `answer`.
+      default: {}
       selector:
         object:
     reference:
@@ -98,12 +118,19 @@ max_exceeded: silent
 triggers:
   - trigger: state
     entity_id: !input watched
+  # Also looks every quarter of an hour, so a new period of the day and
+  # "ask again after" take effect while the watched entities are quiet.
+  # Nothing is sent unless what the facts say has changed.
+  - trigger: time_pattern
+    minutes: "/15"
 
 variables:
   reference: !input reference
   label: !input label
   agree_counter: !input agree_counter
   disagree_counter: !input disagree_counter
+  question: !input question
+  more_questions: !input more_questions
 
 actions:
   - action: decision_models.decide
@@ -115,9 +142,9 @@ actions:
       ask_again_after: !input ask_again_after
       entities: !input entities
       context: !input context
+      periods: !input periods
       rules: !input rules
-      questions:
-        answer: !input question
+      questions: "{{ dict(more_questions or {}, answer=question) }}"
     response_variable: result
   # A skipped call is the old answer again: it was compared when it was given.
   - condition: template

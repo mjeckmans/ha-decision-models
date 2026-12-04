@@ -263,8 +263,9 @@ async def _async_decide(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
         hass,
         specs,
         call.data.get(ATTR_CONTEXT),
-        # A decision's own periods replace the ones stored in the options.
-        periods=call.data.get(CONF_PERIODS, options.get(CONF_PERIODS) or ()),
+        # A decision's own periods replace the ones stored in the options;
+        # an empty list (a blueprint's unset input) counts as none given.
+        periods=call.data.get(CONF_PERIODS) or options.get(CONF_PERIODS) or (),
         form=call.data.get(ATTR_FACTS_AS),
     )
     questions = call.data[ATTR_QUESTIONS]

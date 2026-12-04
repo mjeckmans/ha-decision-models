@@ -69,28 +69,31 @@ def _window(value: Any) -> int:
 
 
 def validate_bands(value: Any) -> dict[str, float | None]:
-    """Bands as names with their upper limit, lowest first; the last has none.
+    """Bands as names with their upper limit; the highest band has none.
 
     {"fresh": 800, "acceptable": 1000, "stale": 1400, "very stale": null}
+
+    The result is ordered by limit, lowest first. The order they are written
+    in does not count: stored settings do not keep it (Home Assistant saves
+    them with their names sorted).
     """
     if not isinstance(value, Mapping) or len(value) < 2:
         raise vol.Invalid("bands are at least two names, each with its upper limit")
-    bands: dict[str, float | None] = {}
-    names = list(value)
-    previous: float | None = None
-    for index, name in enumerate(names):
-        limit = value[name]
-        if index == len(names) - 1:
-            if limit is not None:
-                raise vol.Invalid("the last band has no upper limit: give it null")
-            bands[str(name)] = None
-            break
-        if isinstance(limit, bool) or not isinstance(limit, (int, float)):
+    limits: dict[str, float] = {}
+    top: list[str] = []
+    for name, limit in value.items():
+        if limit is None:
+            top.append(str(name))
+        elif isinstance(limit, bool) or not isinstance(limit, (int, float)):
             raise vol.Invalid(f"band '{name}' needs a number as its upper limit")
-        if previous is not None and limit <= previous:
-            raise vol.Invalid("band limits go from low to high")
-        previous = float(limit)
-        bands[str(name)] = float(limit)
+        else:
+            limits[str(name)] = float(limit)
+    if len(top) != 1:
+        raise vol.Invalid("exactly one band, the highest, has no upper limit: give it null")
+    if len(set(limits.values())) != len(limits):
+        raise vol.Invalid("two bands have the same upper limit")
+    bands: dict[str, float | None] = dict(sorted(limits.items(), key=lambda item: item[1]))
+    bands[top[0]] = None
     return bands
 
 

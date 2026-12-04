@@ -10,31 +10,57 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryFlow,
     OptionsFlow,
+    SubentryFlowResult,
 )
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from yarl import URL
 
+from . import decision
 from .const import (
     CONF_ACCOUNT_ID,
     CONF_ALLOWED_ENTITIES,
     CONF_API_TOKEN,
+    CONF_ASK_AGAIN_AFTER,
     CONF_BASE_URL,
+    CONF_CONTEXT,
+    CONF_CRITERIA,
     CONF_DAILY_LIMIT,
+    CONF_ENTITIES,
     CONF_ENTITY_FACTS,
+    CONF_MIN_GAP,
     CONF_MODEL,
+    CONF_OFF_BELOW,
+    CONF_ON_ABOVE,
+    CONF_ON_FAILURE,
     CONF_PERIODS,
     CONF_PROVIDER,
+    CONF_QUESTION,
+    CONF_QUESTION_TYPE,
+    CONF_RULES,
     CONF_TIMEOUT,
+    CONF_TRIAL,
     CONF_UNCERTAIN_BAND,
+    CONF_WATCH,
+    DEFAULT_ASK_AGAIN_AFTER,
     DEFAULT_DAILY_LIMIT,
+    DEFAULT_MIN_GAP,
+    DEFAULT_OFF_BELOW,
+    DEFAULT_ON_ABOVE,
     DEFAULT_TIMEOUT,
     DEFAULT_UNCERTAIN_BAND,
     DOMAIN,
+    ON_FAILURE_KEEP,
+    ON_FAILURE_UNAVAILABLE,
     PROVIDER_CLOUDFLARE,
     PROVIDER_SYSTEM_ONE,
+    SUBENTRY_DECISION,
+    TYPE_CHOICE,
+    TYPE_NOUL,
+    TYPE_SCORE,
 )
 from .facts import STORED_FACTS_SCHEMA, validate_period
 from .providers import (
@@ -93,6 +119,14 @@ class DecisionModelsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Asks which provider to use, then for its login."""
 
     VERSION = 1
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """A provider can hold decisions that are kept current as entities."""
+        return {SUBENTRY_DECISION: DecisionSubentryFlow}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
@@ -344,3 +378,120 @@ def _checked_options(user_input: dict[str, Any]) -> dict[str, Any]:
     if tidy:
         checked[CONF_PERIODS] = tidy
     return checked
+
+
+CONF_NAME = "name"
+_OBJECT = selector.ObjectSelector()
+_LONG_TEXT = selector.TextSelector(selector.TextSelectorConfig(multiline=True))
+
+
+def _number(low: float, high: float, step: float, unit: str | None = None) -> selector.Selector:
+    config = selector.NumberSelectorConfig(
+        min=low, max=high, step=step, mode=selector.NumberSelectorMode.BOX
+    )
+    if unit:
+        config["unit_of_measurement"] = unit
+    return selector.NumberSelector(config)
+
+
+def _decision_schema(with_name: bool) -> vol.Schema:
+    fields: dict[Any, Any] = {}
+    if with_name:
+        fields[vol.Required(CONF_NAME)] = selector.TextSelector()
+    fields.update(
+        {
+            vol.Required(CONF_QUESTION_TYPE, default=TYPE_NOUL): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[TYPE_NOUL, TYPE_CHOICE, TYPE_SCORE],
+                    translation_key="question_type",
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(CONF_QUESTION): _LONG_TEXT,
+            vol.Optional(CONF_CRITERIA): _OBJECT,
+            vol.Required(CONF_ENTITIES): _OBJECT,
+            vol.Optional(CONF_WATCH): selector.EntitySelector(
+                selector.EntitySelectorConfig(multiple=True)
+            ),
+            vol.Optional(CONF_CONTEXT): _LONG_TEXT,
+            vol.Optional(CONF_RULES): _OBJECT,
+            vol.Optional(CONF_PERIODS): _OBJECT,
+            vol.Required(CONF_ON_ABOVE, default=DEFAULT_ON_ABOVE): _number(0.5, 1, 0.05),
+            vol.Required(CONF_OFF_BELOW, default=DEFAULT_OFF_BELOW): _number(0, 0.5, 0.05),
+            vol.Required(CONF_ASK_AGAIN_AFTER, default=DEFAULT_ASK_AGAIN_AFTER): _number(
+                5, 10080, 1, "min"
+            ),
+            vol.Required(CONF_MIN_GAP, default=DEFAULT_MIN_GAP): _number(0, 3600, 1, "s"),
+            vol.Required(CONF_ON_FAILURE, default=ON_FAILURE_KEEP): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[ON_FAILURE_KEEP, ON_FAILURE_UNAVAILABLE],
+                    translation_key="on_failure",
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(CONF_TRIAL, default=True): selector.BooleanSelector(),
+        }
+    )
+    return vol.Schema(fields)
+
+
+def _criteria_problem(data: Mapping[str, Any]) -> str | None:
+    kind, criteria = data[CONF_QUESTION_TYPE], data.get(CONF_CRITERIA)
+    if kind == TYPE_NOUL:
+        return "criteria_not_for_yes_no" if criteria else None
+    if kind == TYPE_CHOICE:
+        return None if isinstance(criteria, dict) and len(criteria) >= 2 else "criteria_choice"
+    return None if isinstance(criteria, list) and len(criteria) >= 2 else "criteria_score"
+
+
+class DecisionSubentryFlow(ConfigSubentryFlow):
+    """Adds or changes one decision: a question about facts, kept current."""
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        return await self._async_step("user", None, user_input)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        return await self._async_step("reconfigure", self._get_reconfigure_subentry(), user_input)
+
+    async def _async_step(
+        self, step_id: str, existing: Any, user_input: dict[str, Any] | None
+    ) -> SubentryFlowResult:
+        entry = self._get_entry()
+        errors: dict[str, str] = {}
+        problem = ""
+        if user_input is not None:
+            data = {key: value for key, value in user_input.items() if key != CONF_NAME}
+            # A decision keeps its name: its label and entity ids come from it.
+            title = existing.title if existing else user_input[CONF_NAME].strip()
+            taken = {
+                decision.label_of(other.title)
+                for other in entry.subentries.values()
+                if existing is None or other.subentry_id != existing.subentry_id
+            }
+            if not decision.label_of(title) or decision.label_of(title) in taken:
+                errors[CONF_NAME if existing is None else "base"] = "name_taken"
+            elif key := _criteria_problem(data):
+                errors[CONF_CRITERIA] = key
+            elif float(data[CONF_OFF_BELOW]) > float(data[CONF_ON_ABOVE]):
+                errors[CONF_OFF_BELOW] = "thresholds"
+            elif found := await decision.async_check(self.hass, entry.entry_id, title, data):
+                errors["base"] = "invalid_decision"
+                problem = found
+            elif existing is not None:
+                return self.async_update_and_abort(entry, existing, data=data)
+            else:
+                return self.async_create_entry(title=title, data=data)
+        shown = user_input if user_input is not None else (existing.data if existing else {})
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(
+                _decision_schema(with_name=existing is None), shown
+            ),
+            errors=errors,
+            description_placeholders={
+                "problem": problem,
+                "name": existing.title if existing else "",
+            },
+        )

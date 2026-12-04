@@ -42,6 +42,16 @@ blueprint:
       selector:
         text:
           multiline: true
+    periods:
+      name: Periods of the day
+      description: >-
+        Optional named periods for this decision, as for the Decide action:
+        a list of entries with name, from and to. The one that applies is
+        sent as a fact, and rules can turn on it. Empty uses the periods
+        stored in the integration's options.
+      default: []
+      selector:
+        object:
     rules:
       name: Clear cases
       description: Optional rules that answer without the model, as for the Decide action. Their answer is named `answer`.
@@ -110,6 +120,11 @@ max_exceeded: silent
 triggers:
   - trigger: state
     entity_id: !input watched
+  # Also looks every quarter of an hour, so a new period of the day and
+  # "ask again after" take effect while the watched entities are quiet.
+  # Nothing is sent unless what the facts say has changed.
+  - trigger: time_pattern
+    minutes: "/15"
 
 variables:
   threshold: !input threshold
@@ -125,6 +140,7 @@ actions:
       ask_again_after: !input ask_again_after
       entities: !input entities
       context: !input context
+      periods: !input periods
       rules: !input rules
       questions:
         answer: !input question

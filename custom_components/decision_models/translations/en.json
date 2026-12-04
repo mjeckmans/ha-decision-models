@@ -115,6 +115,26 @@
     "sensor": {
       "calls_today": {
         "name": "Calls today"
+      },
+      "decision": {
+        "name": "Answer"
+      },
+      "decision_trial": {
+        "name": "Answer (trial)"
+      },
+      "probability": {
+        "name": "Probability"
+      },
+      "probability_trial": {
+        "name": "Probability (trial)"
+      }
+    },
+    "binary_sensor": {
+      "decision": {
+        "name": "Answer"
+      },
+      "decision_trial": {
+        "name": "Answer (trial)"
       }
     }
   },
@@ -286,6 +306,115 @@
       "options": {
         "text": "Sentences",
         "fields": "Fields"
+      }
+    },
+    "question_type": {
+      "options": {
+        "noul": "Yes or no",
+        "choice": "A choice between options",
+        "score": "A score on a scale"
+      }
+    },
+    "on_failure": {
+      "options": {
+        "keep": "Keep the last answer",
+        "unavailable": "Show as unavailable"
+      }
+    }
+  },
+  "config_subentries": {
+    "decision": {
+      "initiate_flow": {
+        "user": "Add decision",
+        "reconfigure": "Change decision"
+      },
+      "entry_type": "Decision",
+      "step": {
+        "user": {
+          "title": "Add a decision",
+          "description": "A question about a set of facts whose answer is kept current as an entity. The model is asked only when what the facts say has changed. Nothing is sent while you fill this in; the settings are checked without a call.",
+          "data": {
+            "name": "Name",
+            "question_type": "Kind of answer",
+            "question": "Question",
+            "criteria": "Options or levels",
+            "entities": "Facts: the entities to send",
+            "watch": "Also look when these change",
+            "context": "Background",
+            "rules": "Clear cases",
+            "periods": "Periods of the day",
+            "on_above": "Yes from",
+            "off_below": "No up to",
+            "ask_again_after": "Ask again after",
+            "min_gap": "Shortest time between calls",
+            "on_failure": "When a call fails",
+            "trial": "Trial"
+          },
+          "data_description": {
+            "name": "What the decision is called. Its entities and its label in result events are named after it; it cannot be changed later.",
+            "question_type": "Yes/no becomes a binary sensor with its probability as a second sensor. A choice becomes a sensor showing the chosen option. A score becomes a number from 0 up.",
+            "question": "One narrow question about the facts. Avoid negations.",
+            "criteria": "For a choice: each option's name with a short description, for example `air_now: Air the room now.` For a score: the levels as a list, lowest first. Leave empty for yes/no.",
+            "entities": "As for the Decide action: a list of entity ids, or entries with facts such as `entity`, `bands`, `change`, `quickly` and `step`. They must be on this provider's allow-list. A number without bands or a step does not count as a change.",
+            "watch": "Entities that are not sent but whose change should make the decision look again, for example ones the background's template reads.",
+            "context": "Fixed background knowledge. A template is allowed. Keep bare readings and the clock out of it, or every look becomes a call.",
+            "rules": "Optional. Rules that answer without the model, as for the Decide action. The question is named `answer`, for example `answers: {answer: no}`.",
+            "periods": "Optional. Named periods for this decision: a list of entries with `name`, `from` and `to`. The one that applies is sent as a fact, and rules can turn on it.",
+            "on_above": "For yes/no: the binary sensor turns on at this probability or more.",
+            "off_below": "For yes/no: it turns off at this probability or less. In between it stays as it was, so it does not flip with every small change.",
+            "ask_again_after": "Ask even when nothing changed once the last answer is this old. A day by default.",
+            "min_gap": "However often the facts change, the model is asked at most this often.",
+            "on_failure": "Keep the last answer, or show the entities as unavailable.",
+            "trial": "While on, the entities carry \"trial\" in their name and attributes, so nobody builds on them by accident. Switch it off once you trust the answers."
+          }
+        },
+        "reconfigure": {
+          "title": "Change {name}",
+          "description": "Change the decision's question, facts or behaviour. The settings are checked without a call.",
+          "data": {
+            "question_type": "Kind of answer",
+            "question": "Question",
+            "criteria": "Options or levels",
+            "entities": "Facts: the entities to send",
+            "watch": "Also look when these change",
+            "context": "Background",
+            "rules": "Clear cases",
+            "periods": "Periods of the day",
+            "on_above": "Yes from",
+            "off_below": "No up to",
+            "ask_again_after": "Ask again after",
+            "min_gap": "Shortest time between calls",
+            "on_failure": "When a call fails",
+            "trial": "Trial"
+          },
+          "data_description": {
+            "question_type": "Yes/no becomes a binary sensor with its probability as a second sensor. A choice becomes a sensor showing the chosen option. A score becomes a number from 0 up.",
+            "question": "One narrow question about the facts. Avoid negations.",
+            "criteria": "For a choice: each option's name with a short description, for example `air_now: Air the room now.` For a score: the levels as a list, lowest first. Leave empty for yes/no.",
+            "entities": "As for the Decide action: a list of entity ids, or entries with facts such as `entity`, `bands`, `change`, `quickly` and `step`. They must be on this provider's allow-list. A number without bands or a step does not count as a change.",
+            "watch": "Entities that are not sent but whose change should make the decision look again, for example ones the background's template reads.",
+            "context": "Fixed background knowledge. A template is allowed. Keep bare readings and the clock out of it, or every look becomes a call.",
+            "rules": "Optional. Rules that answer without the model, as for the Decide action. The question is named `answer`, for example `answers: {answer: no}`.",
+            "periods": "Optional. Named periods for this decision: a list of entries with `name`, `from` and `to`. The one that applies is sent as a fact, and rules can turn on it.",
+            "on_above": "For yes/no: the binary sensor turns on at this probability or more.",
+            "off_below": "For yes/no: it turns off at this probability or less. In between it stays as it was, so it does not flip with every small change.",
+            "ask_again_after": "Ask even when nothing changed once the last answer is this old. A day by default.",
+            "min_gap": "However often the facts change, the model is asked at most this often.",
+            "on_failure": "Keep the last answer, or show the entities as unavailable.",
+            "trial": "While on, the entities carry \"trial\" in their name and attributes, so nobody builds on them by accident. Switch it off once you trust the answers."
+          }
+        }
+      },
+      "error": {
+        "name_taken": "Another decision of this provider already has this name, or the name has no letters or digits.",
+        "criteria_not_for_yes_no": "A yes/no question takes no options. Leave this empty.",
+        "criteria_choice": "A choice needs at least two options, each a name with a description.",
+        "criteria_score": "A score needs at least two levels, as a list.",
+        "thresholds": "\"No up to\" must not be above \"Yes from\".",
+        "invalid_decision": "These settings do not work: {problem}"
+      },
+      "abort": {
+        "reconfigure_successful": "The decision was changed."
       }
     }
   }
