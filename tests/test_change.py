@@ -268,3 +268,39 @@ async def test_among_sentences_a_period_is_a_sentence(hass, entry, aioclient_moc
         "Bedroom CO2: 1250 ppm, stale (1000 to 1400 ppm).",
         "Time of day: all day (00:00 to 23:59).",
     ]
+
+
+async def test_a_rule_that_now_answers_differently_is_never_hidden_by_the_last_answer(
+    hass, entry, aioclient_mock
+):
+    """A rule can turn on a limit that no band or step marks: 990 and 1010 around 1000."""
+    allow(hass, entry)
+    events = async_capture_events(hass, EVENT_RESULT)
+    watched = {
+        "entities": ["sensor.co2"],
+        "questions": QUESTIONS,
+        "label": "limit",
+        "only_when_changed": True,
+        "rules": [
+            {"when": {"entity": "sensor.co2", "below": 1000}, "answers": {"needs_air": False}},
+            {"when": {"entity": "sensor.co2", "above": 1000}, "answers": {"needs_air": True}},
+        ],
+    }
+    co2(hass, "990")
+    first = await call(hass, **watched)
+    assert first["answers"]["needs_air"]["yes"] is False
+
+    co2(hass, "1010")
+    second = await call(hass, **watched)
+    assert "skipped" not in second
+    assert second["answers"]["needs_air"]["yes"] is True
+    assert second["asked_because"] == ["a rule now answers differently"]
+
+    co2(hass, "1011")
+    third = await call(hass, **watched)
+    assert third["skipped"] is True
+    assert third["answers"]["needs_air"]["yes"] is True
+    await hass.async_block_till_done()
+    assert aioclient_mock.call_count == 0
+    # Why a call was asked again names readings; that stays out of the recorded event.
+    assert all("asked_because" not in event.data for event in events)

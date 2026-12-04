@@ -212,15 +212,19 @@ def async_register_services(hass: HomeAssistant) -> None:
 
 def _entry(hass: HomeAssistant, call: ServiceCall) -> DecisionModelsConfigEntry:
     """The provider to use: the one named, or the only one there is."""
-    entries = hass.config_entries.async_entries(DOMAIN)
+    # Every provider that is set up counts, also one that is not running right
+    # now: a call that names none must never fall through to another provider
+    # because the intended one happens to be unavailable.
+    entries = [
+        entry for entry in hass.config_entries.async_entries(DOMAIN) if entry.disabled_by is None
+    ]
     if entry_id := call.data.get(ATTR_CONFIG_ENTRY_ID):
         entries = [entry for entry in entries if entry.entry_id == entry_id]
-    loaded = [entry for entry in entries if entry.state is ConfigEntryState.LOADED]
-    if not loaded:
-        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_set_up")
-    if len(loaded) > 1:
+    elif len(entries) > 1:
         raise ServiceValidationError(translation_domain=DOMAIN, translation_key="several_accounts")
-    return loaded[0]
+    if not entries or entries[0].state is not ConfigEntryState.LOADED:
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_set_up")
+    return entries[0]
 
 
 def _model(entry: DecisionModelsConfigEntry, call: ServiceCall) -> str:
@@ -285,10 +289,7 @@ async def _async_decide(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
         questions=questions,
         model=model,
     )
-    why = change.reasons(last["snapshot"] if last else None, snapshot, specs)
-    minutes = call.data.get(ATTR_ASK_AGAIN_AFTER)
-    if last and not why and minutes and dt_util.utcnow() - last["at"] >= timedelta(minutes=minutes):
-        why = [f"last asked more than {minutes} minutes ago"]
+    why = _why(last, snapshot, specs, settled, call.data.get(ATTR_ASK_AGAIN_AFTER))
 
     if call.data[ATTR_PREVIEW]:
         # Exactly what would be sent. Nothing leaves, nothing is counted.
@@ -344,10 +345,30 @@ async def _async_decide(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
             asked[key] = {
                 "snapshot": snapshot,
                 "answers": response["answers"],
+                "settled": settled,
                 "model": model,
                 "at": dt_util.utcnow(),
             }
     return _finish(hass, call, SERVICE_DECIDE, response, result)
+
+
+def _why(
+    last: dict[str, Any] | None,
+    snapshot: dict[str, Any],
+    specs: list[dict[str, Any]],
+    settled: dict[str, dict[str, Any]],
+    minutes: int | None,
+) -> list[str]:
+    """Why to ask again; empty when the last answer still stands."""
+    why = change.reasons(last["snapshot"] if last else None, snapshot, specs)
+    if not last or why:
+        return why
+    if settled != last["settled"]:
+        # A rule can turn on a limit that no band, step or word marks.
+        return ["a rule now answers differently"]
+    if minutes and dt_util.utcnow() - last["at"] >= timedelta(minutes=minutes):
+        return [f"last asked more than {minutes} minutes ago"]
+    return []
 
 
 def _settled(
@@ -533,6 +554,26 @@ def _decision(answer: dict[str, Any], band: float) -> dict[str, Any]:
     return decided
 
 
+EVENT_FIELDS = ("ok", "label", "model", "decided_by", "error", "latency_ms", "input_tokens")
+
+
+def _event_data(action: str, response: dict[str, Any]) -> dict[str, Any]:
+    """What a result event carries. Events are kept by the recorder.
+
+    A decision's answers are judgements, so they go along. Left out on
+    purpose: the state that was sent, why a call was asked again (that
+    names readings and states), and what an extraction read from a text
+    (only the names of its fields go along).
+    """
+    data: dict[str, Any] = {"action": action}
+    data.update({key: response[key] for key in EVENT_FIELDS if key in response})
+    if action == SERVICE_DECIDE:
+        data["answers"] = response["answers"]
+    else:
+        data["fields"] = sorted(response["answers"])
+    return data
+
+
 def _finish(
     hass: HomeAssistant,
     call: ServiceCall,
@@ -545,8 +586,7 @@ def _finish(
             response[key] = result[key]
     if label := call.data.get(ATTR_LABEL):
         response["label"] = label
-    # What was decided, without the state that was sent.
-    hass.bus.async_fire(EVENT_RESULT, {"action": action, **response}, context=call.context)
+    hass.bus.async_fire(EVENT_RESULT, _event_data(action, response), context=call.context)
     if not response["ok"] and call.data[ATTR_ON_ERROR] == ON_ERROR_RAISE:
         if response["error"] == "daily_limit":
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="daily_limit")

@@ -66,7 +66,7 @@
         "data_description": {
           "base_url": "For example http://192.168.1.20:11434 for Ollama on a computer at home, or the provider's address. The path /v1/systemone is added for you.",
           "model": "The model's name as the server knows it, for example clef-flash:9b.",
-          "api_token": "Leave empty to keep the stored key."
+          "api_token": "Leave empty to keep the stored key. The stored key is only kept for the same server: when the address changes to another host or port, enter the key for that server, or leave this empty if it needs none."
         }
       }
     },

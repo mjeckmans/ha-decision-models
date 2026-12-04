@@ -209,6 +209,7 @@ async def test_extract_returns_plain_values(hass, entry, aioclient_mock):
             },
         },
     )
+    events = async_capture_events(hass, EVENT_RESULT)
     response = await hass.services.async_call(
         DOMAIN,
         "extract",
@@ -233,6 +234,12 @@ async def test_extract_returns_plain_values(hass, entry, aioclient_mock):
     assert response["ok"] is True
     assert response["values"] == {"slot": "2026-12-04T18:00", "po": None}
     assert response["answers"]["slot"]["confidence"] == 0.99
+    # What was read from the text is in the response only; the event names the fields.
+    await hass.async_block_till_done()
+    assert events[0].data["fields"] == ["po", "slot"]
+    assert "values" not in events[0].data
+    assert "answers" not in events[0].data
+    assert "2026-12-04T18:00" not in str(events[0].data)
 
 
 async def test_a_failed_extraction_can_be_returned(hass, entry, aioclient_mock):

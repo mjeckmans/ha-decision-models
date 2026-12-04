@@ -518,9 +518,13 @@ provider does not have, no provider set up.
 ## Trying a decision before trusting it
 
 Call the action, do not act on the answer, and compare it with what your
-existing rule did. Every call fires a `decision_models_result` event with the
-label and the answers (never the state that was sent), which you can log or
-count. The sensor "Calls today" shows how many calls were made.
+existing rule did. Every call fires a `decision_models_result` event, which
+you can log or count. Home Assistant's recorder keeps events, so the event
+carries only what was decided: the label, the model, whether it worked and a
+decision's answers. It never carries the state that was sent, the reason a
+call was asked again (that names readings), or what an extraction read from
+a text; for an extraction only the names of the fields go along. The full
+answer is in the action's own response. The sensor "Calls today" shows how many calls were made.
 
 ## Options
 

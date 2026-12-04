@@ -173,8 +173,13 @@ class DecisionModelsConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             data, errors = _system_one_data(user_input)
             if not errors:
-                # An empty token field keeps the stored token.
-                if CONF_API_TOKEN not in data and entry.data.get(CONF_API_TOKEN):
+                # An empty key field keeps the stored key, but only for the same
+                # server: a key is never sent to another scheme, host or port.
+                if (
+                    CONF_API_TOKEN not in data
+                    and entry.data.get(CONF_API_TOKEN)
+                    and URL(data[CONF_BASE_URL]).origin() == URL(entry.data[CONF_BASE_URL]).origin()
+                ):
                     data[CONF_API_TOKEN] = entry.data[CONF_API_TOKEN]
                 errors = await self._async_check(data)
             if not errors:

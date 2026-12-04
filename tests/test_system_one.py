@@ -269,3 +269,54 @@ async def test_the_options_take_any_model_name(hass, server):
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_MODEL] == "nimble"
+
+
+async def test_reconfiguring_to_another_server_never_sends_it_the_stored_key(hass, aioclient_mock):
+    """A key belongs to one scheme, host and port; an empty field keeps it only there."""
+    other = "http://192.168.1.99:11434"
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=BASE,
+        data={**DATA, CONF_API_TOKEN: "key-1"},
+        options={CONF_MODEL: "clef-flash:9b"},
+    )
+    config_entry.add_to_hass(hass)
+    aioclient_mock.post(URL, json=ANSWER)
+    aioclient_mock.post(other + "/v1/systemone", json=ANSWER)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_BASE_URL: other, CONF_MODEL: "clef-flash:9b"}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    to_other = [one for one in aioclient_mock.mock_calls if str(one[1]).startswith(other)]
+    assert to_other
+    assert all("Authorization" not in (one[3] or {}) for one in to_other)
+    assert CONF_API_TOKEN not in config_entry.data
+
+
+async def test_an_unnamed_call_never_falls_through_to_another_provider(hass, entry, aioclient_mock):
+    """With two providers set up, one of them not running, a call must name its provider."""
+    resting = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=BASE,
+        title="192.168.1.20",
+        data=DATA,
+        state=ConfigEntryState.SETUP_RETRY,
+    )
+    resting.add_to_hass(hass)
+    call = {"questions": {"on": "Is it on?"}}
+    with pytest.raises(ServiceValidationError) as raised:
+        await hass.services.async_call(DOMAIN, "decide", call, blocking=True, return_response=True)
+    assert raised.value.translation_key == "several_accounts"
+    with pytest.raises(ServiceValidationError) as raised:
+        await hass.services.async_call(
+            DOMAIN,
+            "decide",
+            {**call, "config_entry_id": resting.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+    assert raised.value.translation_key == "not_set_up"
+    assert aioclient_mock.call_count == 0
