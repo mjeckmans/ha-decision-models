@@ -23,7 +23,14 @@ Actions:
 - `decision_models.extract`: typed values (text, number, date, duration,
   list, estimate...) pulled out of a piece of text.
 
-Both actions return their answer to the automation that called them.
+- `decision_models.test`: runs made-up cases through your questions and
+  says which answers came out as expected.
+
+All actions return their answer to the automation that called them.
+
+The models do not reason, so the integration can work out **facts** about an
+entity before asking: which band a reading falls in, how it changed over a
+window, how long a door has been open. See "Facts".
 
 Some things it suits: deciding whether an alert is worth sending now or can
 wait, whether it is a good moment to air a room given the air inside and the
@@ -33,7 +40,7 @@ summary, or pulling an order number and a date out of a message.
 This is an unofficial integration and is not affiliated with Cloudflare or
 any other provider.
 
-**Status:** early (0.1). The Cloudflare provider runs daily against the real
+**Status:** early (0.2). The Cloudflare provider runs daily against the real
 service. The System One provider has so far only been tested against a
 stand-in built from the published API descriptions.
 
@@ -162,7 +169,7 @@ cannot do arithmetic, compare two readings over time or follow a chain of
 "if this, then that". What you send decides how good the answer is.
 
 - **Send facts, worked out beforehand.** Anything that can be computed
-  belongs in a template, not in the question: the change over the last half
+  belongs in a fact (see "Facts") or a template, not in the question: the change over the last half
   hour ("CO2 trend: +120 ppm in 30 minutes, rising quickly"), a reading set
   against its limits ("CO2 level: stale, 1000 to 1400 ppm"), the part of the
   day ("It is 03:10, night: the people are asleep"). The model is good at
@@ -192,31 +199,119 @@ cannot do arithmetic, compare two readings over time or follow a chain of
   answer. Compare the answers with what really happened before acting on
   them (see "Trying a decision before trusting it").
 
-An example of the first three points:
+The next section shows how the integration works such facts out for you.
+
+## Facts
+
+A decision model cannot compare a reading with a limit, see a trend in
+numbers or tell how long something has lasted. Ask for those as facts and the
+integration works them out from Home Assistant's history:
 
 ```yaml
 - action: decision_models.decide
   data:
-    label: bedroom_air
-    entities: [sensor.bedroom_co2]
-    context: >-
-      A bedroom. It is {{ now().strftime('%H:%M') }},
-      {{ 'night: the people are asleep' if now().hour >= 23 or now().hour < 7
-         else 'daytime: the people are awake' }}.
-      {% set c = states('sensor.bedroom_co2') | float(0) %}
-      CO2 level: {{ 'fresh' if c < 800 else 'acceptable' if c < 1000
-                    else 'stale' if c < 1400 else 'very stale' }}.
-      {% set d = states('sensor.bedroom_co2_change_30_min') | float(0) %}
-      CO2 trend: {{ '%+d' | format(d | int) }} ppm in 30 minutes,
-      {{ 'falling quickly' if d <= -100 else 'rising quickly' if d >= 100
-         else 'steady' }}.
+    entities:
+      - entity: sensor.bedroom_co2
+        bands: {fresh: 800, acceptable: 1000, stale: 1400, very stale: null}
+        change: [30, 60]        # minutes
+        quickly: 100            # per the shortest window
+      - entity: binary_sensor.bedroom_window
+        in_state: true
+      - sensor.outdoor_temperature          # no facts: just the reading
     questions:
-      needs_air: "Does the air in this bedroom need to be exchanged by airing?"
-  response_variable: air
+      needs_air: "Does the air in this room need to be exchanged by airing?"
 ```
 
-The change over 30 minutes comes from Home Assistant's own Statistics helper
-(characteristic "change", with a maximum age).
+The model is then told, as sentences:
+
+```text
+Bedroom CO2: 1250 ppm, stale (1000 to 1400 ppm). Change: +150 ppm in the last
+30 minutes, +250 ppm in the last hour: rising quickly.
+Bedroom window: closed for 3 hours 10 minutes.
+Outdoor temperature: 4.3 °C. Last changed 12 minutes ago.
+```
+
+| Fact | For | What is sent |
+|---|---|---|
+| `bands` | numbers | The band the reading is in, with its limits. Names with their upper limit, lowest first; the last one has `null`. |
+| `change` | numbers | The difference against the reading that many minutes ago, for up to three windows. |
+| `quickly` | numbers | With it, the changes get a word: rising or falling quickly (at least this much over the shortest window), slowly, or steady. Without it only "rising", "falling" or "unchanged": what counts as quick differs per sensor and is yours to say. |
+| `low_high` | numbers | Lowest and highest reading in that many minutes. |
+| `in_state` | anything | How long the entity has been in its state. On/off sensors read as their kind: a door is "open", a lock "unlocked". |
+| `changes` | anything | How often it changed in that many minutes; for on/off sensors, how often it came on. |
+
+Good to know:
+
+- **Facts only.** Nothing here says what follows from a fact. That is the
+  question's job.
+- **A window can reach back 7 days at most.** A fact whose window the history
+  does not reach is left out, never guessed. The history itself is never
+  sent, only the summary you asked for.
+- **Bands can be stored with the entity** in the integration's options
+  ("What readings mean"), together with `quickly`. They then apply wherever
+  the entity is sent, and a call can still give its own.
+- **Named periods** (also in the options) are sent while they apply, for
+  example `quiet hours (23:00 to 07:00)`. A clock time alone does not tell a
+  model that people are asleep.
+- **Sentences or fields.** With facts, entities are written as sentences.
+  `facts_as: fields` sends them as fields instead; in our own trials neither
+  form was better throughout.
+- **Entities with facts are still on the allow-list**, like any other.
+
+### See what would be sent
+
+```yaml
+- action: decision_models.decide
+  data:
+    preview: true
+    entities: [...]
+    questions: {...}
+```
+
+returns the exact input under `state` and sends nothing. It does not count
+against the day's allowance. Use it in Developer tools, Actions, while
+writing a decision.
+
+### What facts cannot do
+
+They help a model weigh several things together. They do not turn a rule into
+a judgement: "has the door been open for more than ten minutes?" is a
+condition in your automation, and a model answers it worse than the condition
+does. Let conditions decide the clear cases and ask the model about the rest.
+
+## Test cases
+
+Rewording a question can move its answers a good deal, so keep a few made-up
+cases with the answer you expect and run them after every change:
+
+```yaml
+- action: decision_models.test
+  data:
+    context: "A bedroom, used by two adults."
+    questions:
+      needs_air: "Does the air in this room need to be exchanged by airing?"
+    cases:
+      - name: stale and steady
+        facts: ["Bedroom CO2: 1250 ppm, stale (1000 to 1400 ppm). Change: steady."]
+        expect: { needs_air: yes }
+      - name: stale but falling fast
+        facts: ["Bedroom CO2: 1250 ppm, stale (1000 to 1400 ppm). Change: falling quickly."]
+        expect: { needs_air: no }
+      - name: at night
+        time: "Friday 2026-12-04 03:10"
+        periods: ["quiet hours (23:00 to 07:00)"]
+        facts: ["Bedroom CO2: 1250 ppm, stale (1000 to 1400 ppm)."]
+        expect: { needs_air: yes }
+```
+
+A case never reads an entity. It carries what the model is told in the same
+places a real call uses: `facts`, `context`, `time` and `periods` (copy them
+from a preview). `expect` takes yes or no, the name of an option, or for a
+score a level or `{min: 1, max: 2}`.
+
+The answer lists every case with what was expected and what came back, and
+counts `passed` and `failed`. Each case is one call and counts against the
+day's allowance.
 
 ## Extract
 
@@ -285,6 +380,8 @@ count. The sensor "Calls today" shows how many calls were made.
 | Calls allowed per day | 500 | Further calls that day fail with `daily_limit`. Counted per provider, reset at midnight. |
 | Wait for an answer | 10 s | A slower call counts as failed. |
 | Uncertain band | 0.15 | How close to 0.5 a probability must be to count as uncertain. |
+| What readings mean | none | Per entity, its bands and what counts as a quick change (see "Facts"). Written as YAML. |
+| Named periods of the day | none | Stretches of the day sent to the model while they apply. Written as YAML: `[{name: quiet hours, from: "23:00", to: "07:00"}]`. |
 
 To replace a token later, or change a server's address or model, use
 Reconfigure on the integration. If the provider rejects the token, Home
@@ -320,7 +417,9 @@ the API token at the provider if nothing else uses it.
 
 ## Limits of this version
 
-No images or PDFs, no decision sensors. Google's and OpenAI's own decision
+No images or PDFs, no decision sensors. Facts reach back 7 days at most and
+cover numbers, states and named periods; not yet calendars or dates ("in two
+days"), which still need a template. Google's and OpenAI's own decision
 APIs are not supported yet (they are not System One servers). Extraction works
 with Cloudflare only. English texts only. See also "Status" at the top.
 

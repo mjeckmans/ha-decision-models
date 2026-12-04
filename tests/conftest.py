@@ -24,8 +24,15 @@ TEST_ANSWER = {"success": True, "result": {"answers": {"on": {"type": "noul", "n
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
-    """Let Home Assistant load the integration under test."""
+def auto_enable_custom_integrations(request):
+    """Let Home Assistant load the integration under test.
+
+    A test that wants the recorder must get it before Home Assistant itself
+    is set up, so it is asked for first.
+    """
+    if "recorder_mock" in request.fixturenames:
+        request.getfixturevalue("recorder_mock")
+    request.getfixturevalue("enable_custom_integrations")
 
 
 @pytest.fixture

@@ -23,7 +23,9 @@ from .const import (
     CONF_API_TOKEN,
     CONF_BASE_URL,
     CONF_DAILY_LIMIT,
+    CONF_ENTITY_FACTS,
     CONF_MODEL,
+    CONF_PERIODS,
     CONF_PROVIDER,
     CONF_TIMEOUT,
     CONF_UNCERTAIN_BAND,
@@ -34,6 +36,7 @@ from .const import (
     PROVIDER_CLOUDFLARE,
     PROVIDER_SYSTEM_ONE,
 )
+from .facts import STORED_FACTS_SCHEMA, validate_period
 from .providers import (
     CloudflareProvider,
     ProviderAuthError,
@@ -229,9 +232,17 @@ class DecisionModelsOptionsFlow(OptionsFlow):
     """Which entities may be sent, the model, and the limits."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        problem = ""
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
-        options = self.config_entry.options
+            try:
+                user_input = _checked_options(user_input)
+            except OptionsProblem as err:
+                errors[err.field] = err.key
+                problem = str(err)
+            else:
+                return self.async_create_entry(data=user_input)
+        options = user_input or self.config_entry.options
         if _provider_of(self.config_entry) == PROVIDER_SYSTEM_ONE:
             # Any model the server has; the one given at setup is the default.
             default_model = self.config_entry.data[CONF_MODEL]
@@ -274,9 +285,57 @@ class DecisionModelsOptionsFlow(OptionsFlow):
                         min=0, max=0.5, step=0.01, mode=selector.NumberSelectorMode.BOX
                     )
                 ),
+                vol.Optional(CONF_ENTITY_FACTS): selector.ObjectSelector(),
+                vol.Optional(CONF_PERIODS): selector.ObjectSelector(),
             }
         )
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(schema, options),
+            errors=errors,
+            description_placeholders={"problem": problem},
         )
+
+
+class OptionsProblem(Exception):
+    """One of the free-form options is not right."""
+
+    def __init__(self, field: str, key: str, problem: str) -> None:
+        super().__init__(problem)
+        self.field = field
+        self.key = key
+
+
+def _checked_options(user_input: dict[str, Any]) -> dict[str, Any]:
+    """The options with the facts and periods checked and tidied."""
+    checked = dict(user_input)
+    allowed = set(checked.get(CONF_ALLOWED_ENTITIES) or [])
+
+    facts = checked.pop(CONF_ENTITY_FACTS, None) or {}
+    if not isinstance(facts, dict):
+        raise OptionsProblem(CONF_ENTITY_FACTS, "invalid_entity_facts", "expected entities by id")
+    stored: dict[str, Any] = {}
+    for entity_id, value in facts.items():
+        if entity_id not in allowed:
+            raise OptionsProblem(
+                CONF_ENTITY_FACTS, "facts_entity_not_allowed", f"{entity_id} is not on the list"
+            )
+        try:
+            stored[entity_id] = STORED_FACTS_SCHEMA(value)
+        except vol.Invalid as err:
+            raise OptionsProblem(
+                CONF_ENTITY_FACTS, "invalid_entity_facts", f"{entity_id}: {err}"
+            ) from err
+    if stored:
+        checked[CONF_ENTITY_FACTS] = stored
+
+    periods = checked.pop(CONF_PERIODS, None) or []
+    if isinstance(periods, dict):
+        periods = [periods]
+    try:
+        tidy = [validate_period(period) for period in periods]
+    except (vol.Invalid, TypeError) as err:
+        raise OptionsProblem(CONF_PERIODS, "invalid_periods", str(err)) from err
+    if tidy:
+        checked[CONF_PERIODS] = tidy
+    return checked

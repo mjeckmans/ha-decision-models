@@ -1,11 +1,20 @@
 {
   "entity": {
     "sensor": {
-      "calls_today": { "default": "mdi:counter" }
+      "calls_today": {
+        "default": "mdi:counter"
+      }
     }
   },
   "services": {
-    "decide": { "service": "mdi:help-rhombus-outline" },
-    "extract": { "service": "mdi:text-search" }
+    "decide": {
+      "service": "mdi:help-rhombus-outline"
+    },
+    "extract": {
+      "service": "mdi:text-search"
+    },
+    "test": {
+      "service": "mdi:clipboard-check-outline"
+    }
   }
 }

@@ -11,6 +11,8 @@ CONF_ALLOWED_ENTITIES = "allowed_entities"
 CONF_DAILY_LIMIT = "daily_limit"
 CONF_TIMEOUT = "timeout"
 CONF_UNCERTAIN_BAND = "uncertain_band"
+CONF_ENTITY_FACTS = "entity_facts"
+CONF_PERIODS = "periods"
 
 DEFAULT_DAILY_LIMIT = 500
 DEFAULT_TIMEOUT = 10
@@ -33,6 +35,11 @@ ATTR_TEXT = "text"
 ATTR_FIELDS = "fields"
 ATTR_REFERENCE_DATE = "reference_date"
 ATTR_ON_ERROR = "on_error"
+ATTR_FACTS_AS = "facts_as"
+ATTR_PREVIEW = "preview"
+ATTR_CASES = "cases"
+
+MAX_CASES = 50
 
 ON_ERROR_RAISE = "raise"
 ON_ERROR_RETURN = "return"

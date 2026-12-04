@@ -13,6 +13,17 @@ decide:
       example: '{"notify": "Is the air bad enough that someone should open a window?"}'
       selector:
         object:
+    facts_as:
+      selector:
+        select:
+          translation_key: facts_as
+          options:
+            - text
+            - fields
+    preview:
+      default: false
+      selector:
+        boolean:
     model:
       selector:
         select:
@@ -32,6 +43,34 @@ decide:
           options:
             - raise
             - return
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: decision_models
+test:
+  fields:
+    questions:
+      required: true
+      example: '{"needs_air": "Does the air in this room need to be exchanged?"}'
+      selector:
+        object:
+    cases:
+      required: true
+      example: '[{"name": "stale and steady", "facts": ["Bedroom CO2: 1250 ppm, stale (1000 to 1400 ppm)."], "expect": {"needs_air": "yes"}}]'
+      selector:
+        object:
+    context:
+      selector:
+        text:
+          multiline: true
+    model:
+      selector:
+        select:
+          translation_key: model
+          custom_value: true
+          options:
+            - clef-flash
+            - clef
     config_entry_id:
       selector:
         config_entry:

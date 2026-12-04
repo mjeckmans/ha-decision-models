@@ -1,4 +1,4 @@
-"""The decide and extract actions."""
+"""The decide, extract and test actions."""
 
 from __future__ import annotations
 
@@ -17,37 +17,46 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.util import dt as dt_util
 
 from .const import (
+    ATTR_CASES,
     ATTR_CONFIG_ENTRY_ID,
     ATTR_CONTEXT,
     ATTR_ENTITIES,
+    ATTR_FACTS_AS,
     ATTR_FIELDS,
     ATTR_LABEL,
     ATTR_ON_ERROR,
+    ATTR_PREVIEW,
     ATTR_QUESTIONS,
     ATTR_REFERENCE_DATE,
     ATTR_TEXT,
     CONF_ALLOWED_ENTITIES,
+    CONF_ENTITY_FACTS,
     CONF_MODEL,
+    CONF_PERIODS,
     CONF_TIMEOUT,
     CONF_UNCERTAIN_BAND,
     DEFAULT_TIMEOUT,
     DEFAULT_UNCERTAIN_BAND,
     DOMAIN,
     EVENT_RESULT,
+    MAX_CASES,
     MAX_QUESTIONS,
     ON_ERROR_RAISE,
     ON_ERROR_RETURN,
 )
+from .facts import SPEC_ENTITY, call_facts_schema
 from .providers import ProviderError
-from .state import build_state
+from .state import FORM_FIELDS, FORM_TEXT, async_build_state
 
 if TYPE_CHECKING:
     from . import DecisionModelsConfigEntry
 
 SERVICE_DECIDE = "decide"
 SERVICE_EXTRACT = "extract"
+SERVICE_TEST = "test"
 
 QUESTION_TYPES = ("noul", "choice", "score")
 
@@ -84,14 +93,30 @@ def _field(value: Any) -> dict[str, Any]:
     return dict(value)
 
 
+def _entity(value: Any) -> dict[str, Any]:
+    """One entity to look at: its id, or its id with facts for this call."""
+    if isinstance(value, dict):
+        return call_facts_schema(cv.entity_id)(value)
+    return {SPEC_ENTITY: cv.entity_id(value)}
+
+
+def _entities(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, str):
+        return [{SPEC_ENTITY: entity_id} for entity_id in cv.entity_ids(value)]
+    return [_entity(item) for item in cv.ensure_list(value)]
+
+
+QUESTIONS_SCHEMA = vol.All({cv.string: _question}, vol.Length(min=1, max=MAX_QUESTIONS))
+CONTEXT_SCHEMA = vol.Any(cv.string, dict, list)
+
 DECIDE_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
-        vol.Optional(ATTR_ENTITIES, default=list): cv.entity_ids,
-        vol.Optional(ATTR_CONTEXT): vol.Any(cv.string, dict, list),
-        vol.Required(ATTR_QUESTIONS): vol.All(
-            {cv.string: _question}, vol.Length(min=1, max=MAX_QUESTIONS)
-        ),
+        vol.Optional(ATTR_ENTITIES, default=list): _entities,
+        vol.Optional(ATTR_CONTEXT): CONTEXT_SCHEMA,
+        vol.Required(ATTR_QUESTIONS): QUESTIONS_SCHEMA,
+        vol.Optional(ATTR_FACTS_AS): vol.In([FORM_TEXT, FORM_FIELDS]),
+        vol.Optional(ATTR_PREVIEW, default=False): cv.boolean,
         vol.Optional(CONF_MODEL): cv.string,
         vol.Optional(ATTR_LABEL): cv.string,
         vol.Optional(ATTR_ON_ERROR, default=ON_ERROR_RAISE): vol.In(
@@ -114,6 +139,45 @@ EXTRACT_SCHEMA = vol.Schema(
 )
 
 
+def _expectation(value: Any) -> Any:
+    """What a test case expects of one question.
+
+    yes or no; the name of a choice; or for a score a level, or a lowest and
+    a highest: {"min": 1, "max": 2}.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return {"min": float(value) - 0.5, "max": float(value) + 0.5}
+    if isinstance(value, str):
+        return {"yes": True, "no": False}.get(value.strip().lower(), value)
+    if isinstance(value, dict) and value and set(value) <= {"min", "max"}:
+        return {key: vol.Coerce(float)(limit) for key, limit in value.items()}
+    raise vol.Invalid("expect yes or no, an option's name, a level, or min and max")
+
+
+CASE_SCHEMA = vol.Schema(
+    {
+        vol.Optional("name"): cv.string,
+        vol.Optional(ATTR_CONTEXT): CONTEXT_SCHEMA,
+        vol.Optional("facts"): vol.All(cv.ensure_list, [cv.string]),
+        vol.Optional("time"): cv.string,
+        vol.Optional("periods"): vol.All(cv.ensure_list, [cv.string]),
+        vol.Required("expect"): vol.All({cv.string: _expectation}, vol.Length(min=1)),
+    }
+)
+
+TEST_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Optional(ATTR_CONTEXT): CONTEXT_SCHEMA,
+        vol.Required(ATTR_QUESTIONS): QUESTIONS_SCHEMA,
+        vol.Required(ATTR_CASES): vol.All([CASE_SCHEMA], vol.Length(min=1, max=MAX_CASES)),
+        vol.Optional(CONF_MODEL): cv.string,
+    }
+)
+
+
 @callback
 def async_register_services(hass: HomeAssistant) -> None:
     async def decide(call: ServiceCall) -> ServiceResponse:
@@ -127,6 +191,13 @@ def async_register_services(hass: HomeAssistant) -> None:
     )
     hass.services.async_register(
         DOMAIN, SERVICE_EXTRACT, extract, EXTRACT_SCHEMA, supports_response=SupportsResponse.ONLY
+    )
+
+    async def test(call: ServiceCall) -> ServiceResponse:
+        return await _async_test(hass, call)
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_TEST, test, TEST_SCHEMA, supports_response=SupportsResponse.ONLY
     )
 
 
@@ -143,19 +214,10 @@ def _entry(hass: HomeAssistant, call: ServiceCall) -> DecisionModelsConfigEntry:
     return loaded[0]
 
 
-async def _async_decide(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
-    entry = _entry(hass, call)
-    options = entry.options
-    entity_ids: list[str] = call.data[ATTR_ENTITIES]
-    allowed = set(options.get(CONF_ALLOWED_ENTITIES, []))
-    if refused := sorted(set(entity_ids) - allowed):
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="entity_not_allowed",
-            translation_placeholders={"entities": ", ".join(refused)},
-        )
+def _model(entry: DecisionModelsConfigEntry, call: ServiceCall) -> str:
+    """The model to ask: the call's, the options', or the provider's own."""
     provider = entry.runtime_data.provider
-    model = call.data.get(CONF_MODEL) or options.get(CONF_MODEL) or provider.default_model
+    model = call.data.get(CONF_MODEL) or entry.options.get(CONF_MODEL) or provider.default_model
     if provider.models is not None and model not in provider.models:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
@@ -165,8 +227,36 @@ async def _async_decide(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
                 "models": ", ".join(provider.models),
             },
         )
-    state = build_state(hass, entity_ids, call.data.get(ATTR_CONTEXT))
+    return model
+
+
+async def _async_decide(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    entry = _entry(hass, call)
+    options = entry.options
+    allowed = set(options.get(CONF_ALLOWED_ENTITIES, []))
+    stored = options.get(CONF_ENTITY_FACTS) or {}
+    # What is stored with an entity (its bands) applies wherever it is used;
+    # what the call says for itself comes on top.
+    specs = [{**stored.get(spec[SPEC_ENTITY], {}), **spec} for spec in call.data[ATTR_ENTITIES]]
+    if refused := sorted({spec[SPEC_ENTITY] for spec in specs} - allowed):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="entity_not_allowed",
+            translation_placeholders={"entities": ", ".join(refused)},
+        )
+    provider = entry.runtime_data.provider
+    model = _model(entry, call)
+    state = await async_build_state(
+        hass,
+        specs,
+        call.data.get(ATTR_CONTEXT),
+        periods=options.get(CONF_PERIODS) or (),
+        form=call.data.get(ATTR_FACTS_AS),
+    )
     questions = call.data[ATTR_QUESTIONS]
+    if call.data[ATTR_PREVIEW]:
+        # Exactly what would be sent. Nothing leaves, nothing is counted.
+        return {"ok": True, "preview": True, "model": model, "state": state, "questions": questions}
     band = float(options.get(CONF_UNCERTAIN_BAND, DEFAULT_UNCERTAIN_BAND))
     result = await _async_run(
         entry, lambda timeout: provider.decide(model, state, questions, timeout)
@@ -174,13 +264,103 @@ async def _async_decide(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
     response: dict[str, Any] = {
         "ok": result["ok"],
         "model": model,
-        "answers": {
-            key: _decision(answer, band)
-            for key, answer in result.get("answers", {}).items()
-            if isinstance(answer, dict)
-        },
+        "answers": _decisions(result, band),
     }
     return _finish(hass, call, SERVICE_DECIDE, response, result)
+
+
+def _decisions(result: dict[str, Any], band: float) -> dict[str, Any]:
+    return {
+        key: _decision(answer, band)
+        for key, answer in result.get("answers", {}).items()
+        if isinstance(answer, dict)
+    }
+
+
+async def _async_test(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    """Run made-up cases through the questions and say which met their expectation.
+
+    A case never reads an entity: it carries its own facts, time and context,
+    in the places a real call puts them. Each case is one call to the model.
+    """
+    entry = _entry(hass, call)
+    provider = entry.runtime_data.provider
+    model = _model(entry, call)
+    questions = call.data[ATTR_QUESTIONS]
+    for case in call.data[ATTR_CASES]:
+        if unknown := sorted(set(case["expect"]) - set(questions)):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_question",
+                translation_placeholders={"questions": ", ".join(unknown)},
+            )
+    band = float(entry.options.get(CONF_UNCERTAIN_BAND, DEFAULT_UNCERTAIN_BAND))
+    shared = call.data.get(ATTR_CONTEXT)
+    cases: list[dict[str, Any]] = []
+    for index, case in enumerate(call.data[ATTR_CASES], start=1):
+        state: dict[str, Any] = {
+            "time": case.get("time") or dt_util.now().strftime("%A %Y-%m-%d %H:%M")
+        }
+        for key in ("periods", "facts"):
+            if case.get(key):
+                state[key] = case[key]
+        context = [part for part in (shared, case.get(ATTR_CONTEXT)) if part not in (None, "", [])]
+        if context:
+            state["context"] = context[0] if len(context) == 1 else context
+        result = await _async_run(
+            entry,
+            lambda timeout, state=state: provider.decide(model, state, questions, timeout),
+        )
+        report: dict[str, Any] = {"name": case.get("name") or f"case {index}"}
+        if not result["ok"]:
+            report.update(passed=False, error=result["error"])
+        else:
+            answers = _decisions(result, band)
+            report["answers"] = {
+                name: _compare(expected, answers.get(name) or {})
+                for name, expected in case["expect"].items()
+            }
+            report["passed"] = all(answer["passed"] for answer in report["answers"].values())
+        cases.append(report)
+    passed = sum(case["passed"] for case in cases)
+    return {
+        "ok": all("error" not in case for case in cases),
+        "model": model,
+        "total": len(cases),
+        "passed": passed,
+        "failed": len(cases) - passed,
+        "cases": cases,
+    }
+
+
+def _compare(expected: Any, answer: dict[str, Any]) -> dict[str, Any]:
+    """One answer next to what was expected of it."""
+    compared: dict[str, Any] = {"passed": False}
+    if isinstance(expected, bool):
+        compared["expected"] = "yes" if expected else "no"
+        if "yes" in answer:
+            compared["got"] = "yes" if answer["yes"] else "no"
+            compared["probability"] = round(answer["probability"], 3)
+            compared["uncertain"] = answer["uncertain"]
+            compared["passed"] = answer["yes"] is expected
+    elif isinstance(expected, str):
+        compared["expected"] = expected
+        if "choice" in answer:
+            compared["got"] = answer["choice"]
+            probability = (answer.get("probabilities") or {}).get(answer["choice"])
+            if probability is not None:
+                compared["probability"] = round(float(probability), 3)
+            compared["passed"] = answer["choice"] == expected
+    else:
+        compared["expected"] = expected
+        if isinstance(answer.get("score"), (int, float)):
+            score = float(answer["score"])
+            compared["got"] = round(score, 2)
+            low = expected.get("min", float("-inf"))
+            compared["passed"] = low <= score <= expected.get("max", float("inf"))
+    if "got" not in compared:
+        compared["got"] = None
+    return compared
 
 
 async def _async_extract(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:

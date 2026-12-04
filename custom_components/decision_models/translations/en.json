@@ -90,16 +90,25 @@
           "model": "Decision model",
           "daily_limit": "Calls allowed per day",
           "timeout": "Wait for an answer",
-          "uncertain_band": "Uncertain band"
+          "uncertain_band": "Uncertain band",
+          "entity_facts": "What readings mean (bands)",
+          "periods": "Named periods of the day"
         },
         "data_description": {
-          "allowed_entities": "Only these entities can be included in a decision. Their name, area, state, unit and the time since the last change are sent to the provider.",
+          "allowed_entities": "Only these entities can be included in a decision. Their name, area, state, unit, the time since the last change and the facts an action asks for are sent to the provider.",
           "model": "Used when an action does not name a model itself.",
           "daily_limit": "Further calls on the same day are not sent and count as failed.",
           "uncertain_band": "A yes/no answer whose probability is this close to 0.5 is marked as uncertain.",
-          "timeout": "A call that takes longer than this many seconds counts as failed."
+          "timeout": "A call that takes longer than this many seconds counts as failed.",
+          "entity_facts": "Optional. Per entity, the bands a reading falls in, lowest first, each with its upper limit and the last with null; and from what change over the shortest window it counts as quick. Example: sensor.bedroom_co2: {bands: {fresh: 800, acceptable: 1000, stale: 1400, very stale: null}, quickly: 100}. Used wherever the entity is sent.",
+          "periods": "Optional. Stretches of the day that mean something in this home, sent to the model while they apply. Example: [{name: quiet hours, from: '23:00', to: '07:00'}]."
         }
       }
+    },
+    "error": {
+      "invalid_entity_facts": "These facts are not understood: {problem}",
+      "facts_entity_not_allowed": "Facts can only be given for entities that may be sent: {problem}",
+      "invalid_periods": "These periods are not understood: {problem}"
     }
   },
   "entity": {
@@ -136,6 +145,9 @@
     },
     "extract_not_supported": {
       "message": "This provider has no extraction model. Extraction works with Cloudflare Workers AI."
+    },
+    "unknown_question": {
+      "message": "A case expects an answer to a question that is not asked: {questions}."
     }
   },
   "services": {
@@ -145,7 +157,7 @@
       "fields": {
         "entities": {
           "name": "Entities",
-          "description": "The entities the model should look at. Each must be allowed in the integration's options."
+          "description": "The entities the model should look at. Each must be allowed in the integration's options. In YAML an entity can be given with facts to work out for this call: bands, change (windows in minutes), quickly, low_high, in_state, changes."
         },
         "context": {
           "name": "Context",
@@ -170,6 +182,14 @@
         "on_error": {
           "name": "On error",
           "description": "What to do when the call fails or the daily limit is reached: raise an error (the default), or return ok: false so the automation can fall back to its own rule."
+        },
+        "facts_as": {
+          "name": "Facts as",
+          "description": "How entities are written for the model: as sentences, or as fields. Sentences are used when facts are asked for; without facts the fields of earlier versions are sent."
+        },
+        "preview": {
+          "name": "Preview",
+          "description": "Return exactly what would be sent, without sending it. Nothing is counted."
         }
       }
     },
@@ -202,6 +222,32 @@
           "description": "What to do when the call fails or the daily limit is reached: raise an error (the default), or return ok: false so the automation can fall back to its own rule."
         }
       }
+    },
+    "test": {
+      "name": "Test",
+      "description": "Runs made-up cases through questions and reports which answers met their expectation. Each case is one call to the model. Cases never read entities.",
+      "fields": {
+        "questions": {
+          "name": "Questions",
+          "description": "The questions to test, as for Decide."
+        },
+        "cases": {
+          "name": "Cases",
+          "description": "A list of cases. Each has expect (per question: yes or no, an option's name, or for a score a level or min and max) and what the model is told: facts (sentences), context, time and periods. A name is optional."
+        },
+        "context": {
+          "name": "Context",
+          "description": "Background sent with every case."
+        },
+        "model": {
+          "name": "Model",
+          "description": "Use this model instead of the one in the options."
+        },
+        "config_entry_id": {
+          "name": "Provider",
+          "description": "Which provider to ask, when several are set up."
+        }
+      }
     }
   },
   "selector": {
@@ -215,6 +261,12 @@
       "options": {
         "raise": "Raise an error (the automation stops)",
         "return": "Return ok: false (the automation continues)"
+      }
+    },
+    "facts_as": {
+      "options": {
+        "text": "Sentences",
+        "fields": "Fields"
       }
     }
   }
