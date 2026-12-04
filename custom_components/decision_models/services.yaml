@@ -24,6 +24,23 @@ decide:
       default: false
       selector:
         boolean:
+    only_when_changed:
+      default: false
+      selector:
+        boolean:
+    ask_again_after:
+      selector:
+        number:
+          min: 1
+          max: 10080
+          unit_of_measurement: min
+          mode: box
+    rules:
+      selector:
+        object:
+    periods:
+      selector:
+        object:
     model:
       selector:
         select:

@@ -38,6 +38,9 @@ ATTR_ON_ERROR = "on_error"
 ATTR_FACTS_AS = "facts_as"
 ATTR_PREVIEW = "preview"
 ATTR_CASES = "cases"
+ATTR_ONLY_WHEN_CHANGED = "only_when_changed"
+ATTR_ASK_AGAIN_AFTER = "ask_again_after"
+ATTR_RULES = "rules"
 
 MAX_CASES = 50
 

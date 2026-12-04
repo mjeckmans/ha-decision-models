@@ -11,8 +11,9 @@ Only entities on the allow-list (the integration's options) can be sent.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -83,6 +84,9 @@ class DecisionModelsData:
 
     provider: Provider
     counter: CallCounter
+    # Per watched decision, what was last asked and answered. Kept in memory
+    # only: after a restart the first call asks again.
+    asked: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def daily_limit(self, entry: ConfigEntry) -> int:
         return int(entry.options.get(CONF_DAILY_LIMIT, DEFAULT_DAILY_LIMIT))

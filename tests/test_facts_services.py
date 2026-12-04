@@ -248,8 +248,7 @@ async def test_cases_are_run_and_compared_with_what_they_expect(hass, entry, aio
     sent = aioclient_mock.mock_calls[0][2]["state"]
     assert sent == {
         "time": "Friday 2026-12-04 03:10",
-        "periods": ["quiet hours (23:00 to 07:00)"],
-        "facts": ["Bedroom CO2: 1250 ppm, stale."],
+        "facts": ["Bedroom CO2: 1250 ppm, stale.", "Time of day: quiet hours (23:00 to 07:00)."],
         "context": ["A bedroom.", "The window is closed."],
     }
     assert aioclient_mock.mock_calls[1][2]["state"]["context"] == "A bedroom."

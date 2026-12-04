@@ -28,9 +28,11 @@ SPEC_CHANGE = "change"
 SPEC_RANGE = "low_high"
 SPEC_IN_STATE = "in_state"
 SPEC_CHANGES = "changes"
+# Not a fact: how far a number must move before a call counts as changed.
+SPEC_STEP = "step"
 
 # What may be stored with an entity, and what a call may add for itself.
-STORED_KEYS = (SPEC_BANDS, SPEC_QUICKLY)
+STORED_KEYS = (SPEC_BANDS, SPEC_QUICKLY, SPEC_STEP)
 FACT_KEYS = (SPEC_BANDS, SPEC_QUICKLY, SPEC_CHANGE, SPEC_RANGE, SPEC_IN_STATE, SPEC_CHANGES)
 
 NOT_A_READING = ("unknown", "unavailable", "", None)
@@ -103,12 +105,14 @@ STORED_FACTS_SCHEMA = vol.Schema(
     {
         vol.Optional(SPEC_BANDS): validate_bands,
         vol.Optional(SPEC_QUICKLY): _positive,
+        vol.Optional(SPEC_STEP): _positive,
     }
 )
 
 _CALL_FACTS = {
     vol.Optional(SPEC_BANDS): validate_bands,
     vol.Optional(SPEC_QUICKLY): _positive,
+    vol.Optional(SPEC_STEP): _positive,
     vol.Optional(SPEC_CHANGE): vol.All(
         lambda value: value if isinstance(value, list) else [value],
         [_window],

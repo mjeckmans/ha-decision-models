@@ -40,7 +40,7 @@ summary, or pulling an order number and a date out of a message.
 This is an unofficial integration and is not affiliated with Cloudflare or
 any other provider.
 
-**Status:** early (0.2). The Cloudflare provider runs daily against the real
+**Status:** early (0.3). The Cloudflare provider runs daily against the real
 service. The System One provider has so far only been tested against a
 stand-in built from the published API descriptions.
 
@@ -252,7 +252,10 @@ Good to know:
   the entity is sent, and a call can still give its own.
 - **Named periods** (also in the options) are sent while they apply, for
   example `quiet hours (23:00 to 07:00)`. A clock time alone does not tell a
-  model that people are asleep.
+  model that people are asleep. Among sentences a period is sent as a
+  sentence too ("Time of day: quiet hours (23:00 to 07:00)."); as a field
+  of its own next to the sentences it outweighed the facts when we tried
+  it. Name a period for what it means ("night, people are asleep").
 - **Sentences or fields.** With facts, entities are written as sentences.
   `facts_as: fields` sends them as fields instead; in our own trials neither
   form was better throughout.
@@ -278,6 +281,154 @@ They help a model weigh several things together. They do not turn a rule into
 a judgement: "has the door been open for more than ten minutes?" is a
 condition in your automation, and a model answers it worse than the condition
 does. Let conditions decide the clear cases and ask the model about the rest.
+
+## Asking only when something changed
+
+An automation that asks every few minutes mostly asks the same question
+about the same situation. With `only_when_changed: true` the integration
+remembers what it last asked for this decision and asks again only when
+what the facts *say* has changed:
+
+```yaml
+- action: decision_models.decide
+  data:
+    label: bedroom_air          # the name this decision is remembered under
+    only_when_changed: true
+    ask_again_after: 180        # optional: minutes after which to ask anyway
+    entities:
+      - entity: sensor.bedroom_co2
+        bands: {fresh: 800, acceptable: 1000, stale: 1400, very stale: null}
+        change: [30, 60]
+        quickly: 100
+      - entity: sensor.bedroom_humidity
+        step: 5                 # asks again once it moved 5 % since last asked
+    questions:
+      needs_air: Does the air in this room need to be exchanged?
+  response_variable: answer
+```
+
+A reading that moves from 681 to 682 ppm changes the text that would be
+sent, but nothing a model could weigh. So a change is one of these:
+
+| What | Counts as changed when |
+|---|---|
+| A number with `bands` | it is in another band |
+| A number with `step` | it moved by at least the step since the reading last asked about |
+| A number with neither | never: it is not watched. Nothing here guesses what a meaningful step is for your sensor. |
+| A trend word | it differs, and `quickly` is given (without it the word is only a direction, which flips with every small move) |
+| Any other state (open, closed, on, home, unavailable) | it differs |
+| `changes` | the count differs |
+| Named periods | another period is active |
+| Context, questions, model, the list of entities | they differ at all |
+
+The time that goes along with every call does not count, and neither do
+"lowest and highest" or how long something has been in its state. If you
+build a context from templates, keep numbers that jitter out of it, or
+every call counts as changed; put them in as entities with bands or a
+step.
+
+When nothing changed the action returns the last answer with
+`skipped: true` and `asked_at`. Nothing is sent, nothing is counted against
+the daily limit, and no `decision_models_result` event fires. When it does
+ask, `asked_because` says why ("Bedroom CO2: stale (1000 to 1400 ppm) →
+very stale (1400 ppm or more)"). A failed call is not remembered, so the
+next call asks again. What was last asked is kept in memory only: after a
+restart of Home Assistant the first call asks.
+
+Without a `label` the decision is remembered under its entities and
+questions.
+
+With `preview: true` as well, the answer says `would_ask`, `because`, and
+per entity what is `watching` ("band, trend", "step of 5 %", or "not
+watched: a number needs bands or a step").
+
+This pairs well with a trigger on the entities' own state changes instead
+of a timer: the automation runs on every reading, and only the readings
+that matter reach the model.
+
+`step` can also be stored with the entity in the options, next to its bands.
+
+Named periods of the day can be given per decision as well, with `periods:`
+in the call (a list of `name`, `from`, `to`). They replace the ones stored
+in the options for that call, so each decision can name the stretches of
+the day that matter to it. A change of period counts as a change.
+
+## Clear cases by rule
+
+A decision that one or two limits settle is a rule, not a judgement. "The
+air is fresh, so it needs no airing" should not cost a call, and it is the
+kind of case a model can get wrong. Give `decide` the clear cases as
+`rules`; they are answered from the same facts without asking, and only
+what they leave open goes to the model:
+
+```yaml
+- action: decision_models.decide
+  data:
+    entities:
+      - entity: sensor.bedroom_co2
+        bands: {fresh: 800, acceptable: 1000, stale: 1400, very stale: null}
+        change: [30]
+        quickly: 100
+    questions:
+      needs_air: Does the air in this room need to be exchanged?
+    rules:
+      - name: fresh air
+        when: {entity: sensor.bedroom_co2, band: fresh}
+        answers: {needs_air: no}
+      - name: very stale air
+        when: {entity: sensor.bedroom_co2, band: very stale}
+        answers: {needs_air: yes}
+  response_variable: answer
+```
+
+Here the model is only asked while the reading is "acceptable" or "stale",
+where the trend and the rest of the facts matter.
+
+`when` is one condition or a list that must all hold:
+
+| Condition | Holds when |
+|---|---|
+| `entity` with `band` | the reading is in that band (or one of a list); the entity needs `bands` |
+| `entity` with `above` / `below` | the reading is above or below the number |
+| `entity` with `state` | the state is that word ("open", "home"), as the facts spell it |
+| `entity` with `trend` | the trend word is that ("falling quickly"); needs `change` and `quickly` |
+| `period` | that named period of the day is active |
+
+`answers` gives a yes/no question `yes` or `no`, a choice question one of
+its options, a score question a whole number. The first rule that holds
+answers a question; later rules can answer others. A reading that is
+missing settles nothing.
+
+An answer from a rule looks like the model's, with `by_rule` naming the
+rule and a probability of 1 or 0, and the response says `decided_by`:
+`rules`, `model`, or `model and rules`. When rules answer everything,
+nothing is sent and nothing is counted. A rule that names an entity,
+band, question or option the call does not have is refused with the reason.
+
+## Blueprints
+
+Two ready-made automations. Import them under Settings, Automations &
+scenes, Blueprints, Import blueprint, with these addresses:
+
+- **Shadow trial**
+  `https://github.com/mjeckmans/ha-decision-models/blob/main/blueprints/automation/decision_models/shadow_trial.yaml`
+  Asks a yes/no question whenever the watched entities change, and compares
+  the answer with a reference entity you already trust: an existing rule, a
+  switch someone operates, what really happened. It acts on nothing. Every
+  comparison fires the event `decision_models_shadow` (label, agree, model,
+  reference, probability, by_rule), disagreements are written to the
+  logbook, and two optional counter helpers keep score.
+- **Ask, then act, with a fallback**
+  `https://github.com/mjeckmans/ha-decision-models/blob/main/blueprints/automation/decision_models/ask_then_act.yaml`
+  Runs your actions for a clear yes (probability at least the threshold) or
+  a clear no (at most 100 minus the threshold). When the call fails or the
+  answer is in between, the fallback you chose applies: nothing, as for
+  yes, or as for no. Raise the threshold when a wrong action costs more.
+
+Both take the entities with their facts and optional rules as YAML, ask
+only when what the facts say has changed, and so act or compare once per
+new answer, not on every reading. Run a decision as a shadow trial before
+you let it act.
 
 ## Test cases
 

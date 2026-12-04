@@ -91,7 +91,7 @@
           "daily_limit": "Calls allowed per day",
           "timeout": "Wait for an answer",
           "uncertain_band": "Uncertain band",
-          "entity_facts": "What readings mean (bands)",
+          "entity_facts": "What readings mean (bands, quickly, step)",
           "periods": "Named periods of the day"
         },
         "data_description": {
@@ -100,7 +100,7 @@
           "daily_limit": "Further calls on the same day are not sent and count as failed.",
           "uncertain_band": "A yes/no answer whose probability is this close to 0.5 is marked as uncertain.",
           "timeout": "A call that takes longer than this many seconds counts as failed.",
-          "entity_facts": "Optional. Per entity, the bands a reading falls in, lowest first, each with its upper limit and the last with null; and from what change over the shortest window it counts as quick. Example: sensor.bedroom_co2: {bands: {fresh: 800, acceptable: 1000, stale: 1400, very stale: null}, quickly: 100}. Used wherever the entity is sent.",
+          "entity_facts": "Optional. Per entity, the bands a reading falls in, lowest first, each with its upper limit and the last with null; from what change over the shortest window it counts as quick; and by how much a number must move (step) before a call with Only when changed asks again. Example: sensor.bedroom_co2: {bands: {fresh: 800, acceptable: 1000, stale: 1400, very stale: null}, quickly: 100}. Used wherever the entity is sent.",
           "periods": "Optional. Stretches of the day that mean something in this home, sent to the model while they apply. Example: [{name: quiet hours, from: '23:00', to: '07:00'}]."
         }
       }
@@ -148,6 +148,9 @@
     },
     "unknown_question": {
       "message": "A case expects an answer to a question that is not asked: {questions}."
+    },
+    "invalid_rule": {
+      "message": "A rule does not fit this call: {problem}"
     }
   },
   "services": {
@@ -190,6 +193,22 @@
         "preview": {
           "name": "Preview",
           "description": "Return exactly what would be sent, without sending it. Nothing is counted."
+        },
+        "only_when_changed": {
+          "name": "Only when changed",
+          "description": "Ask only when what the facts say has changed since the last answer: another band, trend word, state or period, or a number that moved by its step. Otherwise the last answer is returned and nothing is sent. A number with neither bands nor a step is not watched."
+        },
+        "ask_again_after": {
+          "name": "Ask again after",
+          "description": "With Only when changed: ask anyway once the last answer is this many minutes old."
+        },
+        "rules": {
+          "name": "Rules",
+          "description": "Optional. Clear cases that are answered without asking the model, from the same facts. A list of rules, each with 'when' (an entity with band, above, below, state or trend; or a period) and 'answers' (per question: yes or no, an option, or a score). The first rule that holds answers a question; what the rules leave open goes to the model."
+        },
+        "periods": {
+          "name": "Periods",
+          "description": "Optional. Named periods of the day for this decision only, as a list of name, from and to (HH:MM). They replace the periods stored in the options; an empty list sends none."
         }
       }
     },

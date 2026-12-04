@@ -48,21 +48,47 @@ async def async_build_state(
     sent. Otherwise entities are written as sentences ("text", the default)
     or keep their fields with the facts added ("fields").
     """
+    state, _, _ = await async_build(hass, specs, context, periods=periods, form=form)
+    return state
+
+
+def period_sentence(period: str) -> str:
+    """A named period as it reads among the facts."""
+    return f"Time of day: {period}."
+
+
+async def async_build(
+    hass: HomeAssistant,
+    specs: Sequence[Mapping[str, Any]],
+    context: Any = None,
+    *,
+    periods: Sequence[Mapping[str, str]] = (),
+    form: str | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+    """The state to send, each entity as described (same order), and the active periods."""
     now = dt_util.now()
     state: dict[str, Any] = {"time": now.strftime("%A %Y-%m-%d %H:%M")}
-    if active := active_periods(periods, now.time()):
-        state["periods"] = active
+    active = active_periods(periods, now.time())
     with_facts = any(_has_facts(spec) for spec in specs)
     if form is None:
         form = FORM_TEXT if with_facts else FORM_FIELDS
     described = [await _async_describe(hass, spec, now, plain=not with_facts) for spec in specs]
-    if described and form == FORM_TEXT:
-        state["facts"] = [sentence(one, spec) for one, spec in zip(described, specs, strict=True)]
-    elif described:
-        state["entities"] = described
+    if form == FORM_TEXT and (described or active):
+        # Among sentences a period is a sentence too. Tried against real
+        # models: as a field of its own next to the sentences it outweighed
+        # the facts.
+        state["facts"] = [
+            *(sentence(one, spec) for one, spec in zip(described, specs, strict=True)),
+            *(period_sentence(period) for period in active),
+        ]
+    else:
+        if active:
+            state["periods"] = active
+        if described:
+            state["entities"] = described
     if context not in (None, "", {}, []):
         state["context"] = context
-    return state
+    return state, described, active
 
 
 def _has_facts(spec: Mapping[str, Any]) -> bool:

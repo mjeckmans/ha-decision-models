@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
@@ -19,7 +20,9 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
+from . import change, rules
 from .const import (
+    ATTR_ASK_AGAIN_AFTER,
     ATTR_CASES,
     ATTR_CONFIG_ENTRY_ID,
     ATTR_CONTEXT,
@@ -28,9 +31,11 @@ from .const import (
     ATTR_FIELDS,
     ATTR_LABEL,
     ATTR_ON_ERROR,
+    ATTR_ONLY_WHEN_CHANGED,
     ATTR_PREVIEW,
     ATTR_QUESTIONS,
     ATTR_REFERENCE_DATE,
+    ATTR_RULES,
     ATTR_TEXT,
     CONF_ALLOWED_ENTITIES,
     CONF_ENTITY_FACTS,
@@ -47,9 +52,9 @@ from .const import (
     ON_ERROR_RAISE,
     ON_ERROR_RETURN,
 )
-from .facts import SPEC_ENTITY, call_facts_schema
+from .facts import SPEC_ENTITY, call_facts_schema, validate_period
 from .providers import ProviderError
-from .state import FORM_FIELDS, FORM_TEXT, async_build_state
+from .state import FORM_FIELDS, FORM_TEXT, async_build, period_sentence
 
 if TYPE_CHECKING:
     from . import DecisionModelsConfigEntry
@@ -117,6 +122,10 @@ DECIDE_SCHEMA = vol.Schema(
         vol.Required(ATTR_QUESTIONS): QUESTIONS_SCHEMA,
         vol.Optional(ATTR_FACTS_AS): vol.In([FORM_TEXT, FORM_FIELDS]),
         vol.Optional(ATTR_PREVIEW, default=False): cv.boolean,
+        vol.Optional(ATTR_ONLY_WHEN_CHANGED, default=False): cv.boolean,
+        vol.Optional(ATTR_ASK_AGAIN_AFTER): vol.All(vol.Coerce(int), vol.Range(min=1)),
+        vol.Optional(ATTR_RULES, default=list): rules.RULES_SCHEMA,
+        vol.Optional(CONF_PERIODS): vol.All(cv.ensure_list, [validate_period]),
         vol.Optional(CONF_MODEL): cv.string,
         vol.Optional(ATTR_LABEL): cv.string,
         vol.Optional(ATTR_ON_ERROR, default=ON_ERROR_RAISE): vol.In(
@@ -246,27 +255,118 @@ async def _async_decide(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
         )
     provider = entry.runtime_data.provider
     model = _model(entry, call)
-    state = await async_build_state(
+    state, described, active = await async_build(
         hass,
         specs,
         call.data.get(ATTR_CONTEXT),
-        periods=options.get(CONF_PERIODS) or (),
+        # A decision's own periods replace the ones stored in the options.
+        periods=call.data.get(CONF_PERIODS, options.get(CONF_PERIODS) or ()),
         form=call.data.get(ATTR_FACTS_AS),
     )
     questions = call.data[ATTR_QUESTIONS]
+
+    # Clear cases are settled by the call's own rules; the model gets the rest.
+    given_rules = call.data[ATTR_RULES]
+    settled = _settled(given_rules, specs, described, active, questions)
+    open_questions = {name: one for name, one in questions.items() if name not in settled}
+
+    # Asking only when what the facts say has changed since the last answer.
+    watch = call.data[ATTR_ONLY_WHEN_CHANGED]
+    asked = entry.runtime_data.asked
+    key = call.data.get(ATTR_LABEL) or change.digest(
+        [sorted(spec[SPEC_ENTITY] for spec in specs), questions]
+    )
+    last = asked.get(key)
+    snapshot = change.snapshot(
+        specs,
+        described,
+        periods=active,
+        context=state.get("context"),
+        questions=questions,
+        model=model,
+    )
+    why = change.reasons(last["snapshot"] if last else None, snapshot, specs)
+    minutes = call.data.get(ATTR_ASK_AGAIN_AFTER)
+    if last and not why and minutes and dt_util.utcnow() - last["at"] >= timedelta(minutes=minutes):
+        why = [f"last asked more than {minutes} minutes ago"]
+
     if call.data[ATTR_PREVIEW]:
         # Exactly what would be sent. Nothing leaves, nothing is counted.
-        return {"ok": True, "preview": True, "model": model, "state": state, "questions": questions}
+        preview: dict[str, Any] = {
+            "ok": True,
+            "preview": True,
+            "model": model,
+            "state": state,
+            "questions": open_questions,
+        }
+        if given_rules:
+            preview["settled_by_rules"] = settled
+        if watch:
+            preview.update(
+                would_ask=bool(why), because=why, watching=change.watching(specs, snapshot)
+            )
+        return preview
+    if watch and last and not why:
+        # Nothing a model could weigh differently: the last answer stands.
+        # Nothing is sent, counted or announced as a new result.
+        skipped: dict[str, Any] = {
+            "ok": True,
+            "skipped": True,
+            "model": last["model"],
+            "answers": last["answers"],
+            "asked_at": last["at"].isoformat(),
+        }
+        if label := call.data.get(ATTR_LABEL):
+            skipped["label"] = label
+        return skipped
+
     band = float(options.get(CONF_UNCERTAIN_BAND, DEFAULT_UNCERTAIN_BAND))
-    result = await _async_run(
-        entry, lambda timeout: provider.decide(model, state, questions, timeout)
-    )
+    if open_questions:
+        result = await _async_run(
+            entry, lambda timeout: provider.decide(model, state, open_questions, timeout)
+        )
+    else:
+        # Every question was a clear case: nothing is sent or counted.
+        result = {"ok": True}
+    decided = {**_decisions(result, band), **settled} if result["ok"] else {}
     response: dict[str, Any] = {
         "ok": result["ok"],
         "model": model,
-        "answers": _decisions(result, band),
+        "answers": {name: decided[name] for name in questions if name in decided},
     }
+    if given_rules:
+        response["decided_by"] = (
+            "rules" if not open_questions else "model and rules" if settled else "model"
+        )
+    if watch:
+        response["asked_because"] = why
+        if result["ok"]:
+            asked[key] = {
+                "snapshot": snapshot,
+                "answers": response["answers"],
+                "model": model,
+                "at": dt_util.utcnow(),
+            }
     return _finish(hass, call, SERVICE_DECIDE, response, result)
+
+
+def _settled(
+    given: list[dict[str, Any]],
+    specs: list[dict[str, Any]],
+    described: list[dict[str, Any]],
+    periods: Any,
+    questions: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """What the call's rules answer outright; a rule that does not fit is refused."""
+    try:
+        rules.check(given, specs, questions)
+    except rules.RuleProblem as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_rule",
+            translation_placeholders={"problem": str(err)},
+        ) from err
+    return rules.settle(given, specs, described, periods, questions)
 
 
 def _decisions(result: dict[str, Any], band: float) -> dict[str, Any]:
@@ -301,9 +401,9 @@ async def _async_test(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse
         state: dict[str, Any] = {
             "time": case.get("time") or dt_util.now().strftime("%A %Y-%m-%d %H:%M")
         }
-        for key in ("periods", "facts"):
-            if case.get(key):
-                state[key] = case[key]
+        # A case's periods go where a real call puts them: among the facts.
+        if facts := [*case.get("facts", ()), *map(period_sentence, case.get("periods", ()))]:
+            state["facts"] = facts
         context = [part for part in (shared, case.get(ATTR_CONTEXT)) if part not in (None, "", [])]
         if context:
             state["context"] = context[0] if len(context) == 1 else context
