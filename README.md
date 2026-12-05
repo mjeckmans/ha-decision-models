@@ -496,6 +496,8 @@ row.
 
 ![A blueprint's form](docs/blueprint.png)
 
+![The same form further down: facts, clear cases, more questions](docs/blueprint-facts.png)
+
 Four ready-made automations. Import them under Settings, Automations &
 scenes, Blueprints, Import blueprint, with these addresses:
 
@@ -597,10 +599,15 @@ The dialog has three steps. Nothing is sent or saved before the last one.
      "or" between them, for example: fresh or acceptable.
 
      ![A clear case](docs/decision-clear-case.png)
+
+     ![One condition of a clear case](docs/decision-condition.png)
+
    - **Thresholds and timing**, folded away: "Yes from" and "No up to" in
      percent (for a choice: "Change to another option when it leads by"),
      when to ask again, the shortest time between calls, and what
      to show when a call fails.
+
+     ![Step 2 for a choice, with thresholds and timing open](docs/decision-choice.png)
 
 3. **Check.** The dialog shows the question, the kind of answer and the
    sentences the model would read right now, and says whether a clear case
