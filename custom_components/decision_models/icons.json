@@ -15,6 +15,9 @@
     },
     "test": {
       "service": "mdi:clipboard-check-outline"
+    },
+    "pace": {
+      "service": "mdi:timer-sand"
     }
   }
 }

@@ -1,11 +1,16 @@
 """The blueprints, run as automations: other use cases than air, every kind of answer."""
 
+import asyncio
 import shutil
 from pathlib import Path
 
 import pytest
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_fire_time_changed,
+)
 
 from custom_components.decision_models.const import (
     CONF_ACCOUNT_ID,
@@ -298,3 +303,103 @@ async def test_a_shadow_trial_made_before_kinds_existed_still_asks_yes_or_no(
     await settle(hass)
     assert events[0].data["agree"] is True
     assert set(sent(aioclient_mock)["questions"]) == {"answer", "urgency"}
+
+
+def choice(what):
+    probabilities = {"now": 0.05, "hold": 0.05, "drop": 0.05} | {what: 0.9}
+    return {"type": "choice", "choice": what, "probabilities": probabilities}
+
+
+def triage_reply(aioclient_mock, what):
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        CLEF_FLASH_URL,
+        json={"success": True, "result": {"answers": {"what": choice(what)}}},
+    )
+
+
+async def triage(hass, **more):
+    """The triage as an automation; what it writes to the logbook is returned."""
+    written = []
+    await hass.config.async_set_time_zone("UTC")
+    hass.services.async_register(
+        "logbook", "log", lambda call: written.append(call.data["message"].split(":")[0])
+    )
+    await automation(
+        hass,
+        "alert_triage",
+        alert=[{"trigger": "event", "event_type": "alarm"}],
+        message="The washer is done ({{ trigger.event.data.n }}).",
+        deliver=acted(message="{{ message }}", held="{{ held }}"),
+        hold_until="07:30:00",
+        **more,
+    )
+    return written
+
+
+async def turns(hass):
+    """Lets the automation run on. A held message keeps its run alive, so nothing waits for it."""
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+
+async def alarm(hass, n):
+    hass.bus.async_fire("alarm", {"n": n})
+    await turns(hass)
+
+
+async def test_held_alerts_take_each_others_place(hass, aioclient_mock, blueprints, freezer):
+    freezer.move_to("2026-03-01 00:10:00+00:00")
+    events = async_capture_events(hass, "acted")
+    written = await triage(hass)
+    triage_reply(aioclient_mock, "hold")
+    await alarm(hass, 1)
+    freezer.move_to("2026-03-01 06:50:00+00:00")
+    await alarm(hass, 2)
+    assert events == []
+    # A dropped one leaves the waiting one alone.
+    triage_reply(aioclient_mock, "drop")
+    await alarm(hass, 3)
+    # So does another automation's triage.
+    hass.bus.async_fire("decision_models_triage", {"automation": "automation.other"})
+    await turns(hass)
+
+    freezer.move_to("2026-03-01 07:30:01+00:00")
+    async_fire_time_changed(hass)
+    await turns(hass)
+    assert [one.data for one in events] == [{"message": "The washer is done (2).", "held": True}]
+
+    # Soon after that delivery nothing more goes out.
+    triage_reply(aioclient_mock, "now")
+    freezer.move_to("2026-03-01 07:44:00+00:00")
+    await alarm(hass, 4)
+    assert len(events) == 1
+    assert written == [
+        "held",
+        "held",
+        "a newer one took its place",
+        "dropped",
+        "not delivered, one went out 14 minutes ago",
+    ]
+    freezer.move_to("2026-03-01 08:05:00+00:00")
+    await alarm(hass, 5)
+    assert events[-1].data == {"message": "The washer is done (5).", "held": False}
+
+
+async def test_a_delivery_ends_the_one_waiting(hass, aioclient_mock, blueprints, freezer):
+    freezer.move_to("2026-03-01 00:10:00+00:00")
+    events = async_capture_events(hass, "acted")
+    await triage(hass, quiet_for=0)
+    triage_reply(aioclient_mock, "hold")
+    await alarm(hass, 1)
+    triage_reply(aioclient_mock, "now")
+    await alarm(hass, 2)
+    await alarm(hass, 3)
+    freezer.move_to("2026-03-01 07:30:01+00:00")
+    async_fire_time_changed(hass)
+    await turns(hass)
+    # Without a quiet time both go out at once; the held one never does.
+    assert [one.data["message"] for one in events] == [
+        "The washer is done (2).",
+        "The washer is done (3).",
+    ]

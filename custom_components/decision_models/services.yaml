@@ -92,6 +92,25 @@ test:
       selector:
         config_entry:
           integration: decision_models
+pace:
+  fields:
+    label:
+      required: true
+      example: co2_alert
+      selector:
+        text:
+    minutes:
+      required: true
+      example: 60
+      selector:
+        number:
+          min: 0
+          mode: box
+          unit_of_measurement: min
+    mark:
+      default: true
+      selector:
+        boolean:
 extract:
   fields:
     text:

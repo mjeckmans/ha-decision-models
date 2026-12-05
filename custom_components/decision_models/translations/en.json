@@ -305,6 +305,24 @@
           "description": "Which provider to ask, when several are set up."
         }
       }
+    },
+    "pace": {
+      "name": "Pace",
+      "description": "Says whether something may happen now, at most once per stretch of time for each label. An automation asks before it notifies and goes on only when the answer says allowed. Nothing is sent to a provider. It is kept in memory, so after a restart everything is allowed.",
+      "fields": {
+        "label": {
+          "name": "Label",
+          "description": "A name for what is paced, for example the alert's name."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "How long must have passed since the last time this label was let through."
+        },
+        "mark": {
+          "name": "Count this time",
+          "description": "When it is let through, remember now as the last time. Switch off to look only."
+        }
+      }
     }
   },
   "selector": {

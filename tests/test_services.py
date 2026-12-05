@@ -1,5 +1,7 @@
 """The decide and extract actions."""
 
+from datetime import timedelta
+
 import pytest
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from pytest_homeassistant_custom_component.common import async_capture_events
@@ -262,3 +264,25 @@ async def test_actions_say_so_when_no_account_is_set_up(hass):
     assert await async_setup_component(hass, DOMAIN, {})
     with pytest.raises(ServiceValidationError):
         await decide(hass, questions={"q": "Is it late?"})
+
+
+async def test_pace_lets_a_label_through_once_per_stretch(hass, entry, freezer):
+    async def pace(label, minutes, **more):
+        return await hass.services.async_call(
+            DOMAIN,
+            "pace",
+            {"label": label, "minutes": minutes, **more},
+            blocking=True,
+            return_response=True,
+        )
+
+    assert await pace("co2", 30) == {"allowed": True, "minutes_since": None, "wait_minutes": 0}
+    freezer.tick(timedelta(minutes=14))
+    assert await pace("co2", 30) == {"allowed": False, "minutes_since": 14.0, "wait_minutes": 16.0}
+    # Another label has its own clock, and looking does not count.
+    assert (await pace("door", 30, mark=False))["allowed"]
+    assert (await pace("door", 30))["allowed"]
+    # A refusal does not start the stretch again.
+    freezer.tick(timedelta(minutes=16))
+    assert (await pace("co2", {"minutes": 30}))["allowed"]
+    assert not (await pace("co2", 30))["allowed"]

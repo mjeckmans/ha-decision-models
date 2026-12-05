@@ -1,4 +1,4 @@
-"""The decide, extract and test actions."""
+"""The decide, extract, test and pace actions."""
 
 from __future__ import annotations
 
@@ -65,6 +65,10 @@ if TYPE_CHECKING:
 SERVICE_DECIDE = "decide"
 SERVICE_EXTRACT = "extract"
 SERVICE_TEST = "test"
+SERVICE_PACE = "pace"
+ATTR_MINUTES = "minutes"
+ATTR_MARK = "mark"
+PACE_KEY = f"{DOMAIN}_pace"
 
 QUESTION_TYPES = ("noul", "choice", "score")
 
@@ -230,6 +234,14 @@ TEST_SCHEMA = vol.Schema(
     }
 )
 
+PACE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_LABEL): cv.string,
+        vol.Required(ATTR_MINUTES): vol.All(_minutes, vol.Range(min=0)),
+        vol.Optional(ATTR_MARK, default=True): cv.boolean,
+    }
+)
+
 
 @callback
 def async_register_services(hass: HomeAssistant) -> None:
@@ -252,6 +264,35 @@ def async_register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN, SERVICE_TEST, test, TEST_SCHEMA, supports_response=SupportsResponse.ONLY
     )
+
+    @callback
+    def pace(call: ServiceCall) -> ServiceResponse:
+        return _pace(hass, call)
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_PACE, pace, PACE_SCHEMA, supports_response=SupportsResponse.ONLY
+    )
+
+
+def _pace(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    """Whether something may happen now: at most once per stretch of time per label.
+
+    Looking and marking are one step, so two callers at the same moment cannot
+    both be let through. Kept in memory: after a restart everything is clear.
+    """
+    last: dict[str, Any] = hass.data.setdefault(PACE_KEY, {})
+    label = call.data[ATTR_LABEL]
+    now = dt_util.utcnow()
+    before = last.get(label)
+    since = None if before is None else (now - before).total_seconds() / 60
+    clear = since is None or since >= call.data[ATTR_MINUTES]
+    if clear and call.data[ATTR_MARK]:
+        last[label] = now
+    return {
+        "allowed": clear,
+        "minutes_since": None if since is None else round(since, 1),
+        "wait_minutes": 0 if clear else round(call.data[ATTR_MINUTES] - since, 1),
+    }
 
 
 def _entry(hass: HomeAssistant, call: ServiceCall) -> DecisionModelsConfigEntry:

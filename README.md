@@ -24,6 +24,8 @@ Actions:
   list, estimate...) pulled out of a piece of text.
 - `decision_models.test`: runs made-up cases through your questions and
   says which answers came out as expected.
+- `decision_models.pace`: says whether something may happen now, at most
+  once per stretch of time for each label. It asks no model.
 
 All actions return their answer to the automation that called them.
 
@@ -51,7 +53,7 @@ message (`extract`).
 This is an unofficial integration and is not affiliated with Cloudflare or
 any other provider.
 
-**Status:** early (0.5). The Cloudflare provider runs daily against the real
+**Status:** early (0.6). The Cloudflare provider runs daily against the real
 service, yes or no, choices and scores (a score comes back with its
 distribution there). The System One provider has been run against a local Clef-flash
 (the MLX build, behind a small server) as well as a stand-in. The
@@ -546,6 +548,14 @@ scenes, Blueprints, Import blueprint, with these addresses:
   the call fails, the message is delivered. The message text is sent to
   your provider. A held message waits inside the automation and is lost if
   Home Assistant restarts before the time.
+  Only one message waits at a time: when a newer one is held or delivered,
+  the one waiting ends and the logbook says so. A dropped one leaves it
+  alone. After a delivery, the next message that would go out within the
+  "Quiet time after a delivery" (30 minutes unless you change it, 0 for
+  none) is not delivered and is written to the logbook. The quiet time uses
+  the Pace action, so this blueprint needs version 0.6 or later of the
+  integration. Each automation made from it has its own held message and
+  its own quiet time.
 
 The first three take the entities with their facts and optional clear
 cases, ask only when what the facts say has changed, and so act or compare
@@ -707,6 +717,25 @@ model's full `answers` with confidences.
 words have come back as the reference date itself. Work relative dates out in
 a template, or ask for the words as text and convert them yourself.
 
+## Pace
+
+Keeps things about the same subject apart: an automation asks before it
+notifies and goes on only when it is allowed. Nothing is sent to a provider.
+
+```yaml
+- action: decision_models.pace
+  data:
+    label: bedroom_air
+    minutes: 60
+  response_variable: pace
+- condition: "{{ pace.allowed }}"
+```
+
+Returns `allowed`, `minutes_since` (the last time this label was let
+through, empty the first time) and `wait_minutes`. Being let through starts
+the stretch again; a refusal does not. With `mark: false` it only looks. It
+is kept in memory, so after a restart everything is allowed.
+
 ## When a call fails
 
 By default a failed call raises an error, like any other Home Assistant
@@ -804,7 +833,7 @@ numbers, states, timestamps, attributes and named periods. How long an
 attribute has had its value is not known, so `in_state` and `for_at_least`
 are for states only. What was last asked is kept in memory, so the first
 call after a restart always asks. A message the alert triage holds is lost
-on a restart. Google's and OpenAI's own decision APIs are not supported yet
+on a restart, and so is what Pace remembers. Google's and OpenAI's own decision APIs are not supported yet
 (they are not System One servers). Extraction works with Cloudflare only.
 English texts only. See also "Status" at the top.
 
