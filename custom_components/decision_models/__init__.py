@@ -34,6 +34,7 @@ from .const import (
     SUBENTRY_DECISION,
 )
 from .decision import Decision
+from .held import async_start_held_alerts
 from .providers import Provider, ProviderAuthError, ProviderError, provider_from_config
 from .services import async_register_services
 
@@ -108,6 +109,7 @@ type DecisionModelsConfigEntry = ConfigEntry[DecisionModelsData]
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the actions once, whether or not an account is set up yet."""
     async_register_services(hass)
+    await async_start_held_alerts(hass)
     return True
 
 

@@ -546,8 +546,14 @@ scenes, Blueprints, Import blueprint, with these addresses:
   the answer) and are applied without the model.
   Holding or dropping needs the model to be sure enough; when it is not, or
   the call fails, the message is delivered. The message text is sent to
-  your provider. A held message waits inside the automation and is lost if
-  Home Assistant restarts before the time.
+  your provider. A held message waits inside the automation. The
+  integration also writes it down (in Home Assistant's storage, until it is
+  delivered or ends), so it survives a restart: it then goes back to its
+  automation at its time, or ten seconds after the start when its time
+  passed while Home Assistant was down, and the logbook says "back after a
+  restart". After a restart the trigger of the alert is gone, so write the
+  message from readings, not from `trigger`; if it comes out empty, the
+  text from when it was held is sent.
   Only one message waits at a time: when a newer one is held or delivered,
   the one waiting ends and the logbook says so. A dropped one leaves it
   alone. When a held message's time comes, "Still send a held message
@@ -837,8 +843,8 @@ rules and periods for now. Facts reach back 7 days at most and cover
 numbers, states, timestamps, attributes and named periods. How long an
 attribute has had its value is not known, so `in_state` and `for_at_least`
 are for states only. What was last asked is kept in memory, so the first
-call after a restart always asks. A message the alert triage holds is lost
-on a restart, and so is what Pace remembers. Google's and OpenAI's own decision APIs are not supported yet
+call after a restart always asks. What Pace remembers is lost on a restart
+(a message the alert triage holds is not, since 0.6.2). Google's and OpenAI's own decision APIs are not supported yet
 (they are not System One servers). Extraction works with Cloudflare only.
 English texts only. See also "Status" at the top.
 

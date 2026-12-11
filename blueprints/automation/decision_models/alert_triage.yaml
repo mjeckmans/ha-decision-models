@@ -7,7 +7,9 @@ blueprint:
     quiet hours go under Clear cases and need no call. When the call fails
     or the model is unsure, the message is delivered. The message text is
     sent to your provider with the facts. A held message waits inside this
-    automation and is lost when Home Assistant restarts before its time.
+    automation; with version 0.6.2 or later of the integration it also
+    survives a restart of Home Assistant and goes out at its time, or at once
+    when its time passed while Home Assistant was down.
     Only one message is held at a time: a newer one that is held or
     delivered takes the place of the one waiting. When its time comes, a
     held message goes out only if it still matters (More settings), and its
@@ -344,7 +346,12 @@ blueprint:
 mode: parallel
 max: 10
 
-triggers: !input alert
+triggers:
+  - triggers: !input alert
+  # A held message handed back by the integration after a restart.
+  - trigger: event
+    event_type: decision_models_held_due
+    id: decision_models_held_due
 
 variables:
   message: !input message
@@ -352,67 +359,89 @@ variables:
   sure_from: !input sure_from
   quiet_for: !input quiet_for
   label: !input label
+  hold_until: !input hold_until
+  resumed: "{{ trigger.id == 'decision_models_held_due' }}"
+  what: now
+  held: false
 
 actions:
-  - action: decision_models.decide
-    data:
-      label: !input label
-      config_entry_id: !input provider
-      on_error: return
-      entities: !input entities
-      periods: !input periods
-      rules: !input rules
-      context: "{{ background }} The alert that is about to be sent: {{ message }}"
-      questions:
-        what:
-          type: choice
-          instructions: What should happen with this alert?
-          criteria:
-            now: Someone should know right away.
-            hold: It matters, but it can wait until later.
-            drop: Nobody needs to be told about this.
-    response_variable: result
-  - variables:
-      answer: "{{ result.answers.what if result.ok and 'what' in result.answers else none }}"
-      # A rule's word stands; the model's must be sure enough.
-      what: >-
-        {% if answer is none %}now
-        {% elif answer.get('by_rule') %}{{ answer.choice }}
-        {% elif (answer.probabilities[answer.choice] * 100) >= sure_from %}{{ answer.choice }}
-        {% else %}now{% endif %}
-      held: "{{ what | trim == 'hold' }}"
-  - if: "{{ what | trim == 'drop' }}"
+  - if: "{{ resumed and trigger.event.data.automation != this.entity_id }}"
     then:
-      - action: logbook.log
-        data:
-          name: "Alert triage {{ label }}"
-          message: "dropped: {{ message }}"
-      - stop: Dropped.
-  - if: "{{ held }}"
+      - stop: A held message of another automation.
+  - if: "{{ resumed }}"
     then:
-      # A message already waiting in this automation gives way to this one.
-      - event: decision_models_triage
-        event_data:
-          automation: "{{ this.entity_id }}"
+      - variables:
           what: hold
+          held: true
       - action: logbook.log
         data:
           name: "Alert triage {{ label }}"
-          message: "held: {{ message }}"
-      - wait_for_trigger:
-          - trigger: time
-            at: !input hold_until
-          - trigger: event
-            event_type: decision_models_triage
-            event_data:
-              automation: "{{ this.entity_id }}"
-      - if: "{{ wait.trigger is not none and wait.trigger.platform == 'event' }}"
+          message: "back after a restart: {{ trigger.event.data.message }}"
+    else:
+      - action: decision_models.decide
+        data:
+          label: !input label
+          config_entry_id: !input provider
+          on_error: return
+          entities: !input entities
+          periods: !input periods
+          rules: !input rules
+          context: "{{ background }} The alert that is about to be sent: {{ message }}"
+          questions:
+            what:
+              type: choice
+              instructions: What should happen with this alert?
+              criteria:
+                now: Someone should know right away.
+                hold: It matters, but it can wait until later.
+                drop: Nobody needs to be told about this.
+        response_variable: result
+      - variables:
+          answer: "{{ result.answers.what if result.ok and 'what' in result.answers else none }}"
+          # A rule's word stands; the model's must be sure enough.
+          what: >-
+            {% if answer is none %}now
+            {% elif answer.get('by_rule') %}{{ answer.choice }}
+            {% elif (answer.probabilities[answer.choice] * 100) >= sure_from %}{{ answer.choice }}
+            {% else %}now{% endif %}
+          held: "{{ what | trim == 'hold' }}"
+      - if: "{{ what | trim == 'drop' }}"
         then:
           - action: logbook.log
             data:
               name: "Alert triage {{ label }}"
-              message: "a newer one took its place: {{ message }}"
-          - stop: A newer message took its place.
+              message: "dropped: {{ message }}"
+          - stop: Dropped.
+      - if: "{{ held }}"
+        then:
+          # A message already waiting in this automation gives way to this
+          # one. The integration (0.6.2 and later) writes it down, so that it
+          # survives a restart.
+          - event: decision_models_triage
+            event_data:
+              automation: "{{ this.entity_id }}"
+              what: hold
+              until: "{{ hold_until }}"
+              message: "{{ message }}"
+              label: "{{ label }}"
+          - action: logbook.log
+            data:
+              name: "Alert triage {{ label }}"
+              message: "held: {{ message }}"
+          - wait_for_trigger:
+              - trigger: time
+                at: !input hold_until
+              - trigger: event
+                event_type: decision_models_triage
+                event_data:
+                  automation: "{{ this.entity_id }}"
+          - if: "{{ wait.trigger is not none and wait.trigger.platform == 'event' }}"
+            then:
+              - action: logbook.log
+                data:
+                  name: "Alert triage {{ label }}"
+                  message: "a newer one took its place: {{ message }}"
+              - stop: A newer message took its place.
   # A held message goes out only if it still matters.
   - if:
       - "{{ held }}"
@@ -421,14 +450,23 @@ actions:
           - condition: and
             conditions: !input still_matters
     then:
+      - event: decision_models_triage
+        event_data:
+          automation: "{{ this.entity_id }}"
+          what: ended
       - action: logbook.log
         data:
           name: "Alert triage {{ label }}"
           message: "no longer relevant, not delivered: {{ message }}"
       - stop: It no longer matters.
-  # The text again, with the readings of this moment.
+  # The text again, with the readings of this moment. After a restart the
+  # trigger of the alert is gone; if the text comes out empty, the one
+  # written when it was held is used.
   - variables:
-      message: !input message
+      fresh: !input message
+  - variables:
+      message: >-
+        {{ trigger.event.data.message if resumed and not (fresh | trim) else fresh }}
   # Not too soon after the last delivery.
   - if: "{{ quiet_for | int(0) > 0 }}"
     then:
@@ -439,6 +477,12 @@ actions:
         response_variable: pace
       - if: "{{ pace is defined and not pace.allowed }}"
         then:
+          - if: "{{ held }}"
+            then:
+              - event: decision_models_triage
+                event_data:
+                  automation: "{{ this.entity_id }}"
+                  what: ended
           - action: logbook.log
             data:
               name: "Alert triage {{ label }}"
