@@ -1,5 +1,6 @@
 """Held alerts that outlive a restart: written down, handed back, never sent twice."""
 
+import asyncio
 from datetime import timedelta
 
 import pytest
@@ -39,6 +40,16 @@ def left_over(message="CO2 is at 1300 ppm.", due=DUE, automation=ME):
             "held_at": "2026-03-01T00:10:00+00:00",
         }
     }
+
+
+async def until(hass, check):
+    """Lets the event loop and its helpers run until check() holds (two seconds at most)."""
+    for _ in range(200):
+        if check():
+            break
+        await asyncio.sleep(0.01)
+    assert check()
+    await turns(hass)
 
 
 async def later(hass, freezer, when):
@@ -149,9 +160,12 @@ async def test_a_newer_alert_takes_the_place_of_one_from_before(
 ):
     await hass.config.async_set_time_zone("UTC")
     events = async_capture_events(hass, "acted")
-    await triage(hass, quiet_for=0)
+    written = await triage(hass, quiet_for=0)
     triage_reply(aioclient_mock, "hold")
     await alarm(hass, 7)
+    # On a slow machine the run may not be waiting yet; the clock must not
+    # move before it is.
+    await until(hass, lambda: "held" in written)
     await later(hass, freezer, "2026-03-01 07:30:01+00:00")
     # Only the newer one goes out, by its own run.
     assert [one.data["message"] for one in events] == ["The washer is done (7)."]
@@ -164,9 +178,10 @@ async def test_holding_writes_it_down_and_delivering_forgets_it(
 ):
     freezer.move_to("2026-03-01 00:10:00+00:00")
     events = async_capture_events(hass, "acted")
-    await triage(hass)
+    written = await triage(hass)
     triage_reply(aioclient_mock, "hold")
     await alarm(hass, 1)
+    await until(hass, lambda: "held" in written)
     held = await written_down(hass, freezer, hass_storage)
     assert held[ME]["message"] == "The washer is done (1)."
     assert held[ME]["due"] == DUE
