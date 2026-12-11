@@ -545,8 +545,14 @@ scenes, Blueprints, Import blueprint, with these addresses:
   such as quiet hours go in "Clear cases" (pick tell now, hold or drop as
   the answer) and are applied without the model.
   Holding or dropping needs the model to be sure enough; when it is not, or
-  the call fails, the message is delivered. The message text is sent to
-  your provider. A held message waits inside the automation. The
+  the call fails, the message is delivered. The model reads "What the
+  alert is about" (facts, for example: CO2 has been above 1200 ppm for 15
+  minutes), or the message text when that is empty; keep conclusions such
+  as "time to air the room" out of it, since the model tends to repeat them.
+  Holding always waits until "Hold until", so a hold by the model in the
+  afternoon waits until the next morning. Switch off "The model may hold a
+  message" to leave holding to clear cases (for example the night); a hold
+  by the model then counts as "send now". A held message waits inside the automation. The
   integration also writes it down (in Home Assistant's storage, until it is
   delivered or ends), so it survives a restart: it then goes back to its
   automation at its time, or ten seconds after the start when its time
@@ -558,7 +564,7 @@ scenes, Blueprints, Import blueprint, with these addresses:
   the one waiting ends and the logbook says so. A dropped one leaves it
   alone. When a held message's time comes it is checked again, unless
   "Check a held message again before sending it" is switched off. With the
-  check on, "Still send a held message when" is looked at (conditions, as
+  check on, "It still matters when" is looked at (conditions, as
   in any automation; for example the reading is still above its limit):
   if they no longer hold, the message is not sent and the logbook says "no
   longer relevant"; left empty, it always goes out. Its text is written
@@ -569,6 +575,15 @@ scenes, Blueprints, Import blueprint, with these addresses:
   the Pace action, so this blueprint needs version 0.6 or later of the
   integration. Each automation made from it has its own held message and
   its own quiet time.
+  An alert usually fires once and not again while its cause lasts, so a
+  message that was dropped, or not delivered because of the quiet time,
+  would leave the rest of that stretch silent. With "Ask again after" set
+  (minutes) and "It still matters when" filled in, the model is asked again
+  after that time while the conditions hold, and again after each further
+  drop; the logbook says "will ask again at", "asking again" or "over, not
+  asked again". This is written down like a held message, so it survives a
+  restart (with version 0.7 of the integration), and like one it gives way
+  to a newer decision about the same alert.
 
 The first three take the entities with their facts and optional clear
 cases, ask only when what the facts say has changed, and so act or compare

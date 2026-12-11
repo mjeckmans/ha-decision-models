@@ -15,8 +15,11 @@ blueprint:
     held message is checked again: it goes out only if it still matters, and
     its text is written again with the readings of that moment (More
     settings; this check can be switched off). After a delivery
-    the next one is not delivered for a while. This blueprint needs version
-    0.6 or later of the integration.
+    the next one is not delivered for a while. A dropped message, or one not
+    delivered for that reason, can be asked about again later while it
+    still matters. Holding can be left to clear cases only. This blueprint
+    needs version 0.6 or later of the integration (0.7 to ask again after a
+    restart).
   domain: automation
   author: Decision Models
   homeassistant:
@@ -140,6 +143,18 @@ blueprint:
                     text:
                       multiple: true
 
+        about:
+          name: What the alert is about
+          description: >-
+            Facts the model reads about this alert, for example: CO2 in the
+            bedroom has been above 1200 ppm for 15 minutes. Give facts, not a
+            conclusion such as "time to air the room": the model tends to
+            repeat a conclusion instead of judging. Templates work. When
+            empty, the message text is sent instead.
+          default: ""
+          selector:
+            text:
+              multiline: true
         context:
           name: Background
           description: >-
@@ -292,6 +307,17 @@ blueprint:
           default: "07:30:00"
           selector:
             time:
+        model_may_hold:
+          name: The model may hold a message
+          description: >-
+            On: the model can choose to hold. Off: only a clear case holds
+            (for example: at night); when the model would hold, the message
+            goes out now. Holding always waits until the time above, so at
+            other times of day a hold by the model can mean waiting until
+            the next day.
+          default: true
+          selector:
+            boolean:
         recheck:
           name: Check a held message again before sending it
           description: >-
@@ -303,15 +329,33 @@ blueprint:
           selector:
             boolean:
         still_matters:
-          name: Still send a held message when
+          name: It still matters when
           description: >-
-            Used when the check above is on. If these conditions do not hold
-            any more, the message is not sent and the logbook says so. For
-            example: the CO2 is still above 1000 ppm. Leave empty to send it
-            whenever its time comes (its text is still written again).
+            For example: the CO2 is still above 1000 ppm. Used when a held
+            message's time comes (with the check above on; if these do not
+            hold, it is not sent and the logbook says so) and before asking
+            again (below). Leave empty to send a held message whenever its
+            time comes; asking again then does not happen.
           default: []
           selector:
             condition:
+        ask_again_after:
+          name: Ask again after
+          description: >-
+            When a message was dropped, or not delivered because of the quiet
+            time, the alert usually does not fire again while its cause
+            lasts. With this set, the model is asked again after this many
+            minutes, as long as the conditions above still hold, and again
+            after that while it keeps dropping. The latest decision about
+            an alert wins: setting this up ends a held one that waits. 0
+            switches this off.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 1440
+              mode: box
+              unit_of_measurement: min
         quiet_for:
           name: Quiet time after a delivery
           description: >-
@@ -365,22 +409,50 @@ triggers:
     id: decision_models_held_due
 
 variables:
-  message: !input message
+  message_now: !input message
+  resumed: "{{ trigger.id == 'decision_models_held_due' }}"
+  again: "{{ resumed and trigger.event.data.again | default(false) }}"
+  # After a restart or when asking again, the alert's trigger is gone; if the
+  # text comes out empty, the one written down is used.
+  message: >-
+    {{ trigger.event.data.message if resumed and not (message_now | trim) else message_now }}
+  about_now: !input about
+  about: "{{ about_now if about_now | trim else message }}"
   background: !input context
   sure_from: !input sure_from
   quiet_for: !input quiet_for
   label: !input label
   hold_until: !input hold_until
   recheck: !input recheck
-  resumed: "{{ trigger.id == 'decision_models_held_due' }}"
+  model_may_hold: !input model_may_hold
+  ask_again_after: !input ask_again_after
+  still_list: !input still_matters
   what: now
   held: false
+  look_again: false
 
 actions:
   - if: "{{ resumed and trigger.event.data.automation != this.entity_id }}"
     then:
       - stop: A held message of another automation.
-  - if: "{{ resumed }}"
+  # Asking again: only while it still matters.
+  - if:
+      - "{{ again }}"
+      - condition: not
+        conditions:
+          - condition: and
+            conditions: !input still_matters
+    then:
+      - event: decision_models_triage
+        event_data:
+          automation: "{{ this.entity_id }}"
+          what: ended
+      - action: logbook.log
+        data:
+          name: "Alert triage {{ label }}"
+          message: "over, not asked again: {{ message }}"
+      - stop: It no longer matters.
+  - if: "{{ resumed and not again }}"
     then:
       - variables:
           what: hold
@@ -390,6 +462,12 @@ actions:
           name: "Alert triage {{ label }}"
           message: "back after a restart: {{ trigger.event.data.message }}"
     else:
+      - if: "{{ again }}"
+        then:
+          - action: logbook.log
+            data:
+              name: "Alert triage {{ label }}"
+              message: "asking again: {{ message }}"
       - action: decision_models.decide
         data:
           label: !input label
@@ -398,7 +476,7 @@ actions:
           entities: !input entities
           periods: !input periods
           rules: !input rules
-          context: "{{ background }} The alert that is about to be sent: {{ message }}"
+          context: "{{ background }} The alert that is about to be sent: {{ about }}"
           questions:
             what:
               type: choice
@@ -410,10 +488,12 @@ actions:
         response_variable: result
       - variables:
           answer: "{{ result.answers.what if result.ok and 'what' in result.answers else none }}"
-          # A rule's word stands; the model's must be sure enough.
+          # A rule's word stands; the model's must be sure enough, and may
+          # hold only when that is allowed.
           what: >-
             {% if answer is none %}now
             {% elif answer.get('by_rule') %}{{ answer.choice }}
+            {% elif answer.choice == 'hold' and not model_may_hold %}now
             {% elif (answer.probabilities[answer.choice] * 100) >= sure_from %}{{ answer.choice }}
             {% else %}now{% endif %}
           held: "{{ what | trim == 'hold' }}"
@@ -423,7 +503,8 @@ actions:
             data:
               name: "Alert triage {{ label }}"
               message: "dropped: {{ message }}"
-          - stop: Dropped.
+          - variables:
+              look_again: true
       - if: "{{ held }}"
         then:
           # A message already waiting in this automation gives way to this
@@ -456,7 +537,7 @@ actions:
               - stop: A newer message took its place.
   # A held message goes out only if it still matters.
   - if:
-      - "{{ held and recheck }}"
+      - "{{ held and recheck and not look_again }}"
       - condition: not
         conditions:
           - condition: and
@@ -479,7 +560,9 @@ actions:
       fresh: !input message
   - variables:
       message: >-
-        {%- if held and not recheck -%}
+        {%- if look_again -%}
+        {{ message }}
+        {%- elif held and not recheck -%}
         {{ trigger.event.data.message if resumed else message }}
         {%- elif resumed and not (fresh | trim) -%}
         {{ trigger.event.data.message }}
@@ -487,7 +570,7 @@ actions:
         {{ fresh }}
         {%- endif -%}
   # Not too soon after the last delivery.
-  - if: "{{ quiet_for | int(0) > 0 }}"
+  - if: "{{ quiet_for | int(0) > 0 and not look_again }}"
     then:
       - action: decision_models.pace
         data:
@@ -496,19 +579,60 @@ actions:
         response_variable: pace
       - if: "{{ pace is defined and not pace.allowed }}"
         then:
-          - if: "{{ held }}"
-            then:
-              - event: decision_models_triage
-                event_data:
-                  automation: "{{ this.entity_id }}"
-                  what: ended
           - action: logbook.log
             data:
               name: "Alert triage {{ label }}"
               message: >-
                 not delivered, one went out {{ pace.minutes_since | round(0) | int }}
                 minutes ago: {{ message }}
-          - stop: One went out a short while ago.
+          - variables:
+              look_again: true
+  # Dropped or not delivered: ask again later while it still matters. This
+  # is written down like a held message (it survives a restart) and, like
+  # one, gives way to a newer decision about this alert.
+  - if: "{{ look_again }}"
+    then:
+      - if: "{{ ask_again_after | int(0) > 0 and still_list | length > 0 }}"
+        then:
+          - variables:
+              again_at: >-
+                {{ (now() + timedelta(minutes=ask_again_after | int)).strftime('%H:%M:%S') }}
+          - event: decision_models_triage
+            event_data:
+              automation: "{{ this.entity_id }}"
+              what: hold
+              again: true
+              until: "{{ again_at }}"
+              message: "{{ message }}"
+              label: "{{ label }}"
+          - action: logbook.log
+            data:
+              name: "Alert triage {{ label }}"
+              message: "will ask again at {{ again_at[:5] }} if it still matters: {{ message }}"
+          - wait_for_trigger:
+              - trigger: event
+                event_type: decision_models_triage
+                event_data:
+                  automation: "{{ this.entity_id }}"
+            timeout:
+              minutes: "{{ ask_again_after | int }}"
+            continue_on_timeout: true
+          - if: "{{ wait.trigger is none }}"
+            then:
+              - event: decision_models_held_due
+                event_data:
+                  automation: "{{ this.entity_id }}"
+                  message: "{{ message }}"
+                  label: "{{ label }}"
+                  again: true
+        else:
+          - if: "{{ held }}"
+            then:
+              - event: decision_models_triage
+                event_data:
+                  automation: "{{ this.entity_id }}"
+                  what: ended
+      - stop: Not delivered.
   - event: decision_models_triage
     event_data:
       automation: "{{ this.entity_id }}"

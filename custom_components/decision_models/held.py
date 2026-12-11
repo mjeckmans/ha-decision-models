@@ -9,6 +9,9 @@ here: at its time it goes back to its automation with the event
 decision_models_held_due, and one whose time passed while Home Assistant was
 down goes back ten seconds after Home Assistant has started. Messages held since the
 start are delivered by their own run, so nothing goes out twice.
+
+The blueprint also writes down when it means to ask about a dropped alert
+again (`again`); that goes back the same way, marked as such.
 """
 
 from __future__ import annotations
@@ -85,6 +88,7 @@ class HeldAlerts:
                 "label": event.data.get("label"),
                 "due": due.isoformat(),
                 "held_at": dt_util.utcnow().isoformat(),
+                "again": bool(event.data.get("again")),
             }
             self._save()
         elif what in ("delivered", "ended") and automation in self.held:
@@ -110,6 +114,7 @@ class HeldAlerts:
                     "message": item.get("message", ""),
                     "label": item.get("label"),
                     "held_at": item.get("held_at"),
+                    "again": bool(item.get("again")),
                 },
             )
 
