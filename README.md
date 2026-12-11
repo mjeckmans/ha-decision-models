@@ -556,12 +556,14 @@ scenes, Blueprints, Import blueprint, with these addresses:
   text from when it was held is sent.
   Only one message waits at a time: when a newer one is held or delivered,
   the one waiting ends and the logbook says so. A dropped one leaves it
-  alone. When a held message's time comes, "Still send a held message
-  when" is checked (conditions, as in any automation; for example the
-  reading is still above its limit): if they no longer hold, the message
-  is not sent and the logbook says "no longer relevant". Left empty, a
-  held message always goes out. Either way its text is written again at
-  that moment, so a reading in it is current. After a delivery, the next message that would go out within the
+  alone. When a held message's time comes it is checked again, unless
+  "Check a held message again before sending it" is switched off. With the
+  check on, "Still send a held message when" is looked at (conditions, as
+  in any automation; for example the reading is still above its limit):
+  if they no longer hold, the message is not sent and the logbook says "no
+  longer relevant"; left empty, it always goes out. Its text is written
+  again at that moment, so a reading in it is current. With the check off,
+  a held message always goes out, with the text from when it was held. After a delivery, the next message that would go out within the
   "Quiet time after a delivery" (30 minutes unless you change it, 0 for
   none) is not delivered and is written to the logbook. The quiet time uses
   the Pace action, so this blueprint needs version 0.6 or later of the

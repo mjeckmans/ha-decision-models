@@ -456,3 +456,21 @@ async def test_without_a_condition_a_held_alert_always_goes_out(
     async_fire_time_changed(hass)
     await turns(hass)
     assert [one.data for one in events] == [{"message": "CO2 is at 700 ppm.", "held": True}]
+
+
+async def test_with_the_check_off_a_held_alert_goes_out_as_it_was(
+    hass, aioclient_mock, blueprints, freezer
+):
+    freezer.move_to("2026-03-01 00:10:00+00:00")
+    events = async_capture_events(hass, "acted")
+    hass.states.async_set("sensor.co2", "1300")
+    written = await triage(hass, message=CO2_MESSAGE, still_matters=STILL_HIGH, recheck=False)
+    triage_reply(aioclient_mock, "hold")
+    await alarm(hass, 1)
+    hass.states.async_set("sensor.co2", "790")
+    freezer.move_to("2026-03-01 07:30:01+00:00")
+    async_fire_time_changed(hass)
+    await turns(hass)
+    # Not checked again: it goes out, with the text from when it was held.
+    assert [one.data for one in events] == [{"message": "CO2 is at 1300 ppm.", "held": True}]
+    assert written == ["held"]

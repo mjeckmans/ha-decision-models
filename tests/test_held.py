@@ -173,3 +173,13 @@ async def test_holding_writes_it_down_and_delivering_forgets_it(
     await later(hass, freezer, "2026-03-01 07:30:01+00:00")
     assert len(events) == 1
     assert await written_down(hass, freezer, hass_storage) == {}
+
+
+@pytest.mark.usefixtures("before_restart", "blueprints")
+async def test_with_the_check_off_it_goes_out_as_held_after_a_restart(hass, freezer):
+    await hass.config.async_set_time_zone("UTC")
+    events = async_capture_events(hass, "acted")
+    hass.states.async_set("sensor.co2", "780")
+    await triage(hass, message=CO2_MESSAGE, still_matters=STILL_HIGH, recheck=False)
+    await later(hass, freezer, "2026-03-01 07:30:01+00:00")
+    assert [one.data["message"] for one in events] == ["CO2 is at 1300 ppm."]

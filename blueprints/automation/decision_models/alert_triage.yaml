@@ -12,8 +12,9 @@ blueprint:
     when its time passed while Home Assistant was down.
     Only one message is held at a time: a newer one that is held or
     delivered takes the place of the one waiting. When its time comes, a
-    held message goes out only if it still matters (More settings), and its
-    text is written again with the readings of that moment. After a delivery
+    held message is checked again: it goes out only if it still matters, and
+    its text is written again with the readings of that moment (More
+    settings; this check can be switched off). After a delivery
     the next one is not delivered for a while. This blueprint needs version
     0.6 or later of the integration.
   domain: automation
@@ -291,13 +292,23 @@ blueprint:
           default: "07:30:00"
           selector:
             time:
+        recheck:
+          name: Check a held message again before sending it
+          description: >-
+            On: when a held message's time comes, it goes out only if the
+            conditions below still hold, and its text is written again with
+            the readings of that moment. Off: it always goes out, with the
+            text from when it was held.
+          default: true
+          selector:
+            boolean:
         still_matters:
           name: Still send a held message when
           description: >-
-            Checked when a held message's time comes. If these conditions do
-            not hold any more, the message is not sent and the logbook says
-            so. For example: the CO2 is still above 1000 ppm. Leave empty to
-            always send it.
+            Used when the check above is on. If these conditions do not hold
+            any more, the message is not sent and the logbook says so. For
+            example: the CO2 is still above 1000 ppm. Leave empty to send it
+            whenever its time comes (its text is still written again).
           default: []
           selector:
             condition:
@@ -360,6 +371,7 @@ variables:
   quiet_for: !input quiet_for
   label: !input label
   hold_until: !input hold_until
+  recheck: !input recheck
   resumed: "{{ trigger.id == 'decision_models_held_due' }}"
   what: now
   held: false
@@ -444,7 +456,7 @@ actions:
               - stop: A newer message took its place.
   # A held message goes out only if it still matters.
   - if:
-      - "{{ held }}"
+      - "{{ held and recheck }}"
       - condition: not
         conditions:
           - condition: and
@@ -459,14 +471,21 @@ actions:
           name: "Alert triage {{ label }}"
           message: "no longer relevant, not delivered: {{ message }}"
       - stop: It no longer matters.
-  # The text again, with the readings of this moment. After a restart the
-  # trigger of the alert is gone; if the text comes out empty, the one
-  # written when it was held is used.
+  # The text again, with the readings of this moment; a held message that
+  # is not checked again keeps the text from when it was held. After a
+  # restart the trigger of the alert is gone; if the text comes out empty,
+  # the one written when it was held is used.
   - variables:
       fresh: !input message
   - variables:
       message: >-
-        {{ trigger.event.data.message if resumed and not (fresh | trim) else fresh }}
+        {%- if held and not recheck -%}
+        {{ trigger.event.data.message if resumed else message }}
+        {%- elif resumed and not (fresh | trim) -%}
+        {{ trigger.event.data.message }}
+        {%- else -%}
+        {{ fresh }}
+        {%- endif -%}
   # Not too soon after the last delivery.
   - if: "{{ quiet_for | int(0) > 0 }}"
     then:
