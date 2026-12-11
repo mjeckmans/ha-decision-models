@@ -318,7 +318,7 @@ def triage_reply(aioclient_mock, what):
     )
 
 
-async def triage(hass, **more):
+async def triage(hass, message="The washer is done ({{ trigger.event.data.n }}).", **more):
     """The triage as an automation; what it writes to the logbook is returned."""
     written = []
     await hass.config.async_set_time_zone("UTC")
@@ -329,7 +329,7 @@ async def triage(hass, **more):
         hass,
         "alert_triage",
         alert=[{"trigger": "event", "event_type": "alarm"}],
-        message="The washer is done ({{ trigger.event.data.n }}).",
+        message=message,
         deliver=acted(message="{{ message }}", held="{{ held }}"),
         hold_until="07:30:00",
         **more,
@@ -403,3 +403,56 @@ async def test_a_delivery_ends_the_one_waiting(hass, aioclient_mock, blueprints,
         "The washer is done (2).",
         "The washer is done (3).",
     ]
+
+
+STILL_HIGH = [{"condition": "numeric_state", "entity_id": "sensor.co2", "above": 1000}]
+CO2_MESSAGE = "CO2 is at {{ states('sensor.co2') }} ppm."
+
+
+async def test_a_held_alert_that_no_longer_matters_is_not_sent(
+    hass, aioclient_mock, blueprints, freezer
+):
+    freezer.move_to("2026-03-01 00:10:00+00:00")
+    events = async_capture_events(hass, "acted")
+    hass.states.async_set("sensor.co2", "1300")
+    written = await triage(hass, message=CO2_MESSAGE, still_matters=STILL_HIGH)
+    triage_reply(aioclient_mock, "hold")
+    await alarm(hass, 1)
+    hass.states.async_set("sensor.co2", "790")
+    freezer.move_to("2026-03-01 07:30:01+00:00")
+    async_fire_time_changed(hass)
+    await turns(hass)
+    assert events == []
+    assert written == ["held", "no longer relevant, not delivered"]
+
+
+async def test_a_held_alert_that_still_matters_goes_out_with_new_readings(
+    hass, aioclient_mock, blueprints, freezer
+):
+    freezer.move_to("2026-03-01 00:10:00+00:00")
+    events = async_capture_events(hass, "acted")
+    hass.states.async_set("sensor.co2", "1300")
+    await triage(hass, message=CO2_MESSAGE, still_matters=STILL_HIGH)
+    triage_reply(aioclient_mock, "hold")
+    await alarm(hass, 1)
+    hass.states.async_set("sensor.co2", "1250")
+    freezer.move_to("2026-03-01 07:30:01+00:00")
+    async_fire_time_changed(hass)
+    await turns(hass)
+    assert [one.data for one in events] == [{"message": "CO2 is at 1250 ppm.", "held": True}]
+
+
+async def test_without_a_condition_a_held_alert_always_goes_out(
+    hass, aioclient_mock, blueprints, freezer
+):
+    freezer.move_to("2026-03-01 00:10:00+00:00")
+    events = async_capture_events(hass, "acted")
+    hass.states.async_set("sensor.co2", "1300")
+    await triage(hass, message=CO2_MESSAGE)
+    triage_reply(aioclient_mock, "hold")
+    await alarm(hass, 1)
+    hass.states.async_set("sensor.co2", "700")
+    freezer.move_to("2026-03-01 07:30:01+00:00")
+    async_fire_time_changed(hass)
+    await turns(hass)
+    assert [one.data for one in events] == [{"message": "CO2 is at 700 ppm.", "held": True}]

@@ -9,9 +9,11 @@ blueprint:
     sent to your provider with the facts. A held message waits inside this
     automation and is lost when Home Assistant restarts before its time.
     Only one message is held at a time: a newer one that is held or
-    delivered takes the place of the one waiting. After a delivery the next
-    one is not delivered for a while (More settings). This blueprint needs
-    version 0.6 or later of the integration.
+    delivered takes the place of the one waiting. When its time comes, a
+    held message goes out only if it still matters (More settings), and its
+    text is written again with the readings of that moment. After a delivery
+    the next one is not delivered for a while. This blueprint needs version
+    0.6 or later of the integration.
   domain: automation
   author: Decision Models
   homeassistant:
@@ -277,8 +279,8 @@ blueprint:
       name: More settings
       icon: mdi:tune
       description: >-
-        When a held message goes out, how sure the model must be, and the
-        provider.
+        When a held message goes out and whether it still matters then, how
+        sure the model must be, and the provider.
       collapsed: true
       input:
         hold_until:
@@ -287,6 +289,16 @@ blueprint:
           default: "07:30:00"
           selector:
             time:
+        still_matters:
+          name: Still send a held message when
+          description: >-
+            Checked when a held message's time comes. If these conditions do
+            not hold any more, the message is not sent and the logbook says
+            so. For example: the CO2 is still above 1000 ppm. Leave empty to
+            always send it.
+          default: []
+          selector:
+            condition:
         quiet_for:
           name: Quiet time after a delivery
           description: >-
@@ -401,6 +413,22 @@ actions:
               name: "Alert triage {{ label }}"
               message: "a newer one took its place: {{ message }}"
           - stop: A newer message took its place.
+  # A held message goes out only if it still matters.
+  - if:
+      - "{{ held }}"
+      - condition: not
+        conditions:
+          - condition: and
+            conditions: !input still_matters
+    then:
+      - action: logbook.log
+        data:
+          name: "Alert triage {{ label }}"
+          message: "no longer relevant, not delivered: {{ message }}"
+      - stop: It no longer matters.
+  # The text again, with the readings of this moment.
+  - variables:
+      message: !input message
   # Not too soon after the last delivery.
   - if: "{{ quiet_for | int(0) > 0 }}"
     then:
