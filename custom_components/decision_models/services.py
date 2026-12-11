@@ -56,6 +56,7 @@ from .const import (
     TYPE_SCORE,
 )
 from .facts import SPEC_ATTRIBUTE, SPEC_ENTITY, call_facts_schema, validate_period
+from .pace import pace_memory
 from .providers import ProviderError
 from .state import FORM_FIELDS, FORM_TEXT, async_build, period_sentence
 
@@ -68,7 +69,6 @@ SERVICE_TEST = "test"
 SERVICE_PACE = "pace"
 ATTR_MINUTES = "minutes"
 ATTR_MARK = "mark"
-PACE_KEY = f"{DOMAIN}_pace"
 
 QUESTION_TYPES = ("noul", "choice", "score")
 
@@ -278,16 +278,17 @@ def _pace(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
     """Whether something may happen now: at most once per stretch of time per label.
 
     Looking and marking are one step, so two callers at the same moment cannot
-    both be let through. Kept in memory: after a restart everything is clear.
+    both be let through. Kept in Home Assistant's storage, so a restart does
+    not clear it (pace.py).
     """
-    last: dict[str, Any] = hass.data.setdefault(PACE_KEY, {})
+    memory = pace_memory(hass)
     label = call.data[ATTR_LABEL]
     now = dt_util.utcnow()
-    before = last.get(label)
+    before = memory.last.get(label)
     since = None if before is None else (now - before).total_seconds() / 60
     clear = since is None or since >= call.data[ATTR_MINUTES]
     if clear and call.data[ATTR_MARK]:
-        last[label] = now
+        memory.mark(label, now)
     return {
         "allowed": clear,
         "minutes_since": None if since is None else round(since, 1),

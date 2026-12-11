@@ -746,8 +746,9 @@ notifies and goes on only when it is allowed. Nothing is sent to a provider.
 
 Returns `allowed`, `minutes_since` (the last time this label was let
 through, empty the first time) and `wait_minutes`. Being let through starts
-the stretch again; a refusal does not. With `mark: false` it only looks. It
-is kept in memory, so after a restart everything is allowed.
+the stretch again; a refusal does not. With `mark: false` it only looks.
+Since 0.6.4 what it remembers is kept in Home Assistant's storage, so a
+restart does not clear it (notes older than a year are dropped).
 
 ## When a call fails
 
@@ -845,8 +846,8 @@ rules and periods for now. Facts reach back 7 days at most and cover
 numbers, states, timestamps, attributes and named periods. How long an
 attribute has had its value is not known, so `in_state` and `for_at_least`
 are for states only. What was last asked is kept in memory, so the first
-call after a restart always asks. What Pace remembers is lost on a restart
-(a message the alert triage holds is not, since 0.6.2). Google's and OpenAI's own decision APIs are not supported yet
+call after a restart always asks. A message the alert triage holds and what
+Pace remembers survive a restart (since 0.6.2 and 0.6.4). Google's and OpenAI's own decision APIs are not supported yet
 (they are not System One servers). Extraction works with Cloudflare only.
 English texts only. See also "Status" at the top.
 
