@@ -2,6 +2,7 @@
 
 import asyncio
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -337,10 +338,34 @@ async def triage(hass, message="The washer is done ({{ trigger.event.data.n }}).
     return written
 
 
+def _busy(hass):
+    """What is still going on: open tasks and who listens to what."""
+    tasks = sum(1 for task in hass._tasks | hass._background_tasks if not task.done())
+    return tasks, tuple(sorted(hass.bus.async_listeners().items()))
+
+
 async def turns(hass):
-    """Lets the automation run on. A held message keeps its run alive, so nothing waits for it."""
-    for _ in range(50):
-        await asyncio.sleep(0)
+    """Lets the automations run on until nothing changes any more.
+
+    A held message keeps its run alive, so async_block_till_done() would never
+    return. Instead this lets the loop turn, and pauses in real time on a
+    worker thread (the test clock is frozen, and with it the event loop's own
+    clock, so a timed asyncio.sleep() would never end), until three looks in a
+    row see the same open tasks and listeners: a held run is then waiting, not
+    on its way to waiting. Moving the clock earlier made it wait for the next
+    day's time (seen on the slower CI machine).
+    """
+    loop = asyncio.get_running_loop()
+    last, same = None, 0
+    for _ in range(400):
+        for _ in range(50):
+            await asyncio.sleep(0)
+        now = _busy(hass)
+        same = same + 1 if now == last else 0
+        if same >= 3:
+            return
+        last = now
+        await loop.run_in_executor(None, time.sleep, 0.002)
 
 
 async def alarm(hass, n):

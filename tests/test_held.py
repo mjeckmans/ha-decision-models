@@ -1,6 +1,7 @@
 """Held alerts that outlive a restart: written down, handed back, never sent twice."""
 
 import asyncio
+import time
 from datetime import timedelta
 
 import pytest
@@ -43,11 +44,19 @@ def left_over(message="CO2 is at 1300 ppm.", due=DUE, automation=ME):
 
 
 async def until(hass, check):
-    """Lets the event loop and its helpers run until check() holds (two seconds at most)."""
-    for _ in range(200):
+    """Lets the event loop and its helpers run until check() holds (five seconds at most).
+
+    Waits in real time on a worker thread. The test clock is frozen, and with
+    it the event loop's own clock, so a timed asyncio.sleep() here would never
+    end: on a slow machine, where check() was not yet true, the tests hung.
+    """
+    for _ in range(500):
         if check():
             break
-        await asyncio.sleep(0.01)
+        await turns(hass)
+        if check():
+            break
+        await asyncio.get_running_loop().run_in_executor(None, time.sleep, 0.01)
     assert check()
     await turns(hass)
 
